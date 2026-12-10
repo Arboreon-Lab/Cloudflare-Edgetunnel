@@ -71,7 +71,7 @@
   <section class="screen hidden" id="screen2" data-od-id="screen-config">
     <p class="eyebrow" data-od-id="config-eyebrow">第 2 步 · 配置</p>
     <h1 data-od-id="config-heading">选择域名，生成节点参数</h1>
-    <p class="lead" data-od-id="config-lead">节点将部署到所选域名的一个子域上；UUID 是节点的身份标识，已为你自动生成。</p>
+    <p class="lead" data-od-id="config-lead">节点将部署到所选子域。迁移已有订阅时请沿用原 UUID。Pages 直连已验证 Google 和 Gemini。OpenAI API 和 X 可配置自有 HTTPS 出口；切换生产前请在目标环境验收。</p>
 
     <div class="field" id="zoneField" data-od-id="zone-field">
       <label class="field-label" for="zoneInput">域名（Zone）</label>
@@ -164,8 +164,25 @@
   <!-- ═══════════ S4 优选 IP · 节点优选 ═══════════ -->
   <section class="screen hidden" id="screen4" data-od-id="screen-optimize">
     <p class="eyebrow" data-od-id="opt-eyebrow">第 4 步 · 优选 IP</p>
-    <h1 data-od-id="opt-heading">测速并写入优选 IP</h1>
-    <p class="lead" data-od-id="opt-lead">对 Cloudflare 边缘候选 IP 逐一测速，把延迟最低的前 30 名写入节点配置。</p>
+    <h1 data-od-id="opt-heading">测速并筛选优选 IP</h1>
+    <p class="lead" data-od-id="opt-lead">对 Cloudflare 边缘候选 IP 逐一测速，再按所选规则筛选，把前 30 名写入节点配置。</p>
+
+    <div class="panel" id="ruleCard" data-od-id="rule-card">
+      <div class="panel-head">
+        <h2>筛选规则</h2>
+        <span class="summary" id="ruleStages">1 个阶段</span>
+      </div>
+      <div class="field rule-field">
+        <label class="field-label" for="ruleSelect">按哪种规则筛选节点</label>
+        <div class="select-wrap">
+          <select id="ruleSelect" data-od-id="rule-select" aria-describedby="ruleHelp"><option value="latency">延迟优先（默认）</option></select>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.5L7 9l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </div>
+        <span class="field-help" id="ruleHelp" data-od-id="rule-help">只测到 Cloudflare 边缘的 TLS 握手延迟，按延迟从低到高。</span>
+      </div>
+      <p class="rule-note">服务类规则会经已部署的节点真实访问对应站点，只保留可用的 IP；速率与综合规则会经节点实测下载速率，只保留有测速结果的 IP。</p>
+      <p class="rule-note">节点名示例 <code class="inline-code">新加坡-优化2-Gemini-GPT</code>。地区取自候选 IP 的 Cloudflare 机房。<code class="inline-code">-Gemini</code> 和 <code class="inline-code">-GPT</code> 分别表示 Gemini 网页入口和 OpenAI API 探测通过。</p>
+    </div>
 
     <div class="panel hidden" id="optProgressCard" data-od-id="opt-progress-card">
       <div class="panel-head">

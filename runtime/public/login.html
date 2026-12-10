@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>节点管理 · 登录</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font: 16px system-ui;
+      background: #eef2f0;
+      color: #15382d;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+    }
+    main {
+      width: min(92vw, 24rem);
+      padding: 2rem;
+      background: white;
+      border-top: 4px solid #147353;
+    }
+    label,
+    input,
+    button {
+      display: block;
+      width: 100%;
+      margin-top: 1rem;
+    }
+    input,
+    button {
+      font: inherit;
+      padding: 0.7rem;
+      border: 1px solid #879b92;
+      border-radius: 4px;
+    }
+    button {
+      background: #205e48;
+      color: white;
+      cursor: pointer;
+    }
+  </style>
+  <main>
+    <h1>节点管理</h1>
+    <form method="post" action="/login">
+      <label for="pass">管理员密码（节点 UUID）</label
+      ><input
+        id="pass"
+        name="password"
+        type="password"
+        autocomplete="current-password"
+        required
+      /><button>登录</button>
+    </form>
+  </main>
+</html>

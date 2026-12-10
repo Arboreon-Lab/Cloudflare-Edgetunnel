@@ -1,14 +1,10 @@
-# Deploy edgetunnel to Cloudflare Pages from a local web wizard
+# Cloudflare-Edgetunnel setup
 
-Cloudflare-Edgetunnel is a Node.js web wizard and CLI for deploying
-[cmliu/edgetunnel](https://github.com/cmliu/edgetunnel). It creates/configures
-Pages, KV and a custom domain, then provides a Clash subscription URL. The node
-implementation remains the upstream project's code; see [NOTICE.md](../NOTICE.md)
-for the MIT/GPL-2.0 split and upstream attribution.
+This project builds and deploys its own VLESS-over-WebSocket node, administration pages, and subscription generator using Cloudflare Pages and KV. The deployment wizard uses the pinned Cloudflare CLI `cf 1.0.0` to publish its asset manifest and Worker bundle. Historical attribution is recorded in [NOTICE.md](../NOTICE.md).
 
 ## Prerequisites
 
-- Node.js 22 or newer, as declared by [package.json](../package.json).
+- Node.js 22.23+, 24.22+, or 26.12+ in the supported major versions, as declared by [package.json](../package.json).
 - A domain already hosted on Cloudflare with an Active zone.
 - A Cloudflare API token with the permissions listed in the main
   [setup instructions](../README.md#前置准备). Use resources you control.
@@ -18,7 +14,7 @@ for the MIT/GPL-2.0 split and upstream attribution.
 ```sh
 git clone https://github.com/Royo-Qiao/Cloudflare-Edgetunnel.git
 cd Cloudflare-Edgetunnel
-npm install
+npm ci
 npm start
 ```
 
@@ -34,23 +30,23 @@ For the CLI, use the `--name=value` argument format:
 CF_API_TOKEN=your-token node scripts/deploy-cli.mjs --zone=example.com --subdomain=cloudflare-edgetunnel
 ```
 
-The CLI requires `--zone`. `--subdomain` defaults to `cloudflare-edgetunnel`,
-`--uuid` supplies an existing UUID, and `--optimize` runs the TLS-latency selection
-step after deployment. These documented commands map to the repository's scripts;
-they are not a report of a deployment performed during this documentation review.
+The CLI requires `--zone`. `--subdomain` defaults to `cloudflare-edgetunnel`.
+Use `--uuid` to supply the desired UUID and `--optimize` to run IP selection.
+With `--optimize`, `--rule` accepts `latency`, `speed`, `balanced`, `openai`,
+`gemini`, `twitter`, or `google`.
 
 ## How is an IP selected?
 
-The web and CLI paths test TLS connection latency with the node hostname as SNI,
-rank reachable candidate addresses, and write up to 30 results to KV `ADD.txt`.
-The selection also disables the random-IP setting in `config.json`. This is not
-a download-throughput test or proof of an end-to-end proxy connection.
+Both entry points test TLS handshake latency with the node hostname as SNI.
+Service and speed rules then probe their targets over the node. The wizard writes
+up to 30 results to KV `ADD.txt` and disables random IPs. The subscription applies
+the locally maintained node naming and Clash service groups.
 
 ## How do I preserve an existing subscription?
 
-The CLI generates a new UUID when `--uuid` is omitted. Supply your original UUID
-when redeploying an existing node. The web wizard attempts to read the current
-UUID; an uncertain lookup should be resolved before deployment.
+The CLI and wizard reuse the deployed UUID when it is available. Preserve both
+the original hostname and UUID to keep an existing subscription URL. Resolve
+any failed lookup before updating a live node.
 
 Resource names use the subdomain label: `edt-pages-<label>` and `edt-kv-<label>`.
 Changing the label selects different resources. Reusing the same label under a
@@ -58,11 +54,10 @@ different root domain in the same account must not be assumed to isolate resourc
 
 ## What if deployment reports a network error?
 
-Confirm that the local machine can reach `api.cloudflare.com`. The deployment
-code reads existing proxy environment variables and, for network errors, can
-alternate direct and configured-proxy attempts. It does not make business/API
-errors disappear. See the [Chinese troubleshooting notes](../README.md#常见踩坑)
-for the detailed behavior and redeployment checks.
+Confirm that the local machine can reach `api.cloudflare.com`. If the final
+publish request fails with a network error, check the Pages dashboard for an
+accepted deployment before retrying. See the
+[troubleshooting notes](../README.md#常见踩坑) for details.
 
 ## Contributing and licensing
 

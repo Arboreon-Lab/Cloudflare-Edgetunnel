@@ -2,7 +2,7 @@
  * 5 步配置向导：认证 → 配置 → 部署 → 优选 IP → 完成。
  * 原生 ES，无框架；与 server.mjs 的 /api/* + SSE 契约对齐。
  *
- * mock 适配层：无后端（静态预览 / 网络失败 / 非 JSON 响应）时自动回退到
+ * mock 适配层：文件预览或显式 ?demo 时使用
  * 本地模拟，同一代码路径。mock 演示口令：
  *   token 以 bad 开头      → 无效令牌（S1 失败分支）
  *   token 以 lim 开头      → 缺 KV + Pages 两项权限（S1 阻断分支）
@@ -22,6 +22,7 @@ const STATE = {
   subdomain: 'cloudflare-edgetunnel',
   uuid: '',
   deploy: null,
+  rule: 'latency',
 };
 
 const STEPS = ['认证', '配置', '部署', '优选 IP', '完成'];
@@ -29,12 +30,11 @@ const STEPS = ['认证', '配置', '部署', '优选 IP', '完成'];
 /* 与 lib/deploy.mjs 对齐的 10 个部署阶段 */
 const STAGES = [
   ['verify', '验证 Token'],
-  ['fetch-worker', '拉取 worker'],
   ['kv', 'KV 命名空间'],
   ['pages-project', 'Pages 项目'],
-  ['pages-deploy', '上传部署'],
+  ['fetch-worker', '构建本地节点'],
   ['settings', '环境变量/KV 绑定'],
-  ['redeploy', '重新部署'],
+  ['pages-deploy', '上传节点与后台'],
   ['domain', '自定义域'],
   ['cname', 'CNAME 记录'],
   ['done', '完成'],
@@ -64,45 +64,31 @@ async function copy(text) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/* ---------- API 层：真实后端优先，失败回退 mock ---------- */
+/* ---------- API 层 ---------- */
+const demoMode = location.protocol === 'file:' || new URLSearchParams(location.search).has('demo');
+const storageKey = demoMode ? 'edt-demo-state' : 'edt-state';
 
-/** JSON POST。网络失败或非 JSON 响应（无后端）→ mockFn；后端业务错误如实返回。 */
 async function apiPost(url, body, mockFn) {
-  let res;
+  if (demoMode) return mockFn(body);
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body || {}),
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
     });
+    return await response.json();
   } catch {
-    return mockFn(body);
+    return { success: false, uncertain: true, error: '本地向导服务未响应，请检查服务后重试' };
   }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    return mockFn(body);
-  }
-  return data;
 }
 
-/** SSE POST。无法连接或非事件流响应 → mockGen（异步生成器）。 */
 async function apiStream(url, body, onEvent, mockGen) {
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    return runMockStream(mockGen, onEvent);
+  if (demoMode) return runMockStream(mockGen, onEvent);
+  const res = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream') || !res.body) {
+    throw new Error('本地服务未返回进度，请检查服务后重试');
   }
-  const ct = res.headers.get('content-type') || '';
-  if (!res.ok || !ct.includes('text/event-stream') || !res.body) {
-    return runMockStream(mockGen, onEvent);
-  }
+  let terminal = false;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
@@ -115,10 +101,13 @@ async function apiStream(url, body, onEvent, mockGen) {
     for (const part of parts) {
       const line = part.trim();
       if (line.startsWith('data: ')) {
-        try { onEvent(JSON.parse(line.slice(6))); } catch { /* 忽略坏帧 */ }
+        const event = JSON.parse(line.slice(6));
+        onEvent(event);
+        terminal ||= ['result', 'error'].includes(event.type || event.step);
       }
     }
   }
+  if (!terminal) throw new Error('连接已中断，未收到完成结果，请检查状态后重试');
 }
 
 async function runMockStream(mockGen, onEvent) {
@@ -234,29 +223,143 @@ async function* mockDeployEvents(body) {
   };
 }
 
-async function* mockOptimizeEvents() {
-  const total = 320; // 与 lib/optimize-ips.mjs buildCandidates(16) 一致
-  yield { type: 'start', total };
-  for (let done = 20; done <= total; done += 20) {
-    await sleep(110);
-    yield { type: 'progress', done: Math.min(done, total), total };
+/* 筛选规则（与 lib/filter-rules.mjs 对齐，分类命名沿用「魔戒」：ChatGPT / 谷歌服务 / Twitter）。
+ * 有后端时以 /api/rules 返回为准，这里仅作 mock 兜底 */
+const FALLBACK_RULES = {
+  latency: { label: '延迟优先（默认）', hint: '只测到 Cloudflare 边缘的 TLS 握手延迟，按延迟从低到高。最快，约 20 秒。', stages: ['latency'] },
+  speed: { label: '速率优先', hint: '取延迟最低的一批 IP，逐个经节点实测下载速率，按速率从高到低。约 1～2 分钟。', stages: ['latency', 'speed'] },
+  google: { label: '谷歌服务', hint: '经节点访问 Google，只保留可用的 IP；Gemini 可用地区的排前面，节点名带 -Gemini。约 1 分钟。', stages: ['latency', 'service'] },
+  openai: { label: 'ChatGPT', hint: '经节点访问 OpenAI API，按响应时间排序。API 探测通过的节点名带 -GPT。约 1 分钟。', stages: ['latency', 'service'] },
+  gemini: { label: 'Gemini', hint: '经节点探测 Gemini 网页入口，筛除探测失败或跳转到地区限制页的 IP，按响应时间排序。约 1 分钟。', stages: ['latency', 'service'] },
+  twitter: { label: 'Twitter', hint: '经节点访问 X（Twitter），只保留可用的 IP，并按响应时间排序。约 1 分钟。', stages: ['latency', 'service'] },
+  balanced: { label: '综合优先', hint: '延迟最低的一批 IP 实测下载速率、谷歌服务、OpenAI API 和 Twitter。综合分 = 速率 50% + 延迟 25% + 服务可达率 25%。约 2～3 分钟。', stages: ['latency', 'service', 'speed'] },
+};
+let RULES = FALLBACK_RULES;
+const STAGE_LABELS = { latency: 'TLS 握手延迟', service: '服务可用性', speed: '下载速率' };
+/** 服务在界面上的名字；tag = 节点名里的解锁标签（与魔戒一致：Gemini、GPT，Twitter 不打标签） */
+const SERVICE_LABELS = { google: '谷歌', openai: 'OpenAI API', gemini: 'Gemini', twitter: 'Twitter' };
+const BALANCED_SERVICES = ['google', 'openai', 'twitter'];
+/** 规则摘要里「通过」的说法 */
+const PASSED_LABEL = { speed: '速率可用', openai: 'OpenAI API 可达', gemini: 'Gemini 入口可达', twitter: 'Twitter 可达' };
+/** mock 各阶段的候选数量（与 lib/filter-rules.mjs 的池大小一致） */
+const MOCK_STAGE_TOTAL = { latency: 320, service: 80, speed: 36 };
+const MOCK_REGIONS = ['美国LA', '香港', '日本', '新加坡', '台湾', '美国SJC', '韩国'];
+
+/** 生成 320 个按延迟升序的假候选（mock 用） */
+function mockCandidates() {
+  const pools = ['104.16', '104.21', '104.24', '172.64', '172.67', '162.159', '188.114', '198.41', '141.101', '190.93'];
+  const out = [];
+  let ms = 62;
+  for (let i = 0; i < 320; i++) {
+    const p = pools[i % pools.length];
+    out.push({ ip: `${p}.${(i * 37) % 255}.${(i * 91) % 254 + 1}`, ms: Math.round(ms) });
+    ms += 2 + Math.random() * 9 * (1 + i / 40);
   }
-  await sleep(300);
-  yield { type: 'tested', reachable: 287 };
+  return out;
+}
+
+async function* mockOptimizeEvents() {
+  const rule = RULES[STATE.rule] ? STATE.rule : 'latency';
+  const stages = RULES[rule].stages;
+  const pool = mockCandidates();
+  const probeMs = () => Math.round(180 + Math.random() * 520);
+  const reachable = 287;
+  const usable = pool.slice(0, reachable);
+
+  for (let index = 0; index < stages.length; index++) {
+    const stage = stages[index];
+    // 综合优先的三个环节共用前 36 个（与 lib/filter-rules.mjs BALANCED_POOL 一致）
+    const poolSize = rule === 'balanced' ? 36 : MOCK_STAGE_TOTAL[stage] || 40;
+    const total = stage === 'latency' ? pool.length : Math.min(poolSize, usable.length);
+    yield { type: 'stage', stage, label: STAGE_LABELS[stage], index: index + 1, total: stages.length, count: total };
+    const batch = stage === 'latency' ? pool : usable.slice(0, total);
+    for (let done = 20; done <= total; done += 20) {
+      await sleep(stage === 'latency' ? 110 : 260);
+      yield { type: 'progress', stage, done: Math.min(done, total), total };
+    }
+    if (stage === 'latency') {
+      await sleep(300);
+      yield { type: 'tested', reachable };
+    } else if (stage === 'service') {
+      const keys = rule === 'balanced' ? BALANCED_SERVICES : [rule];
+      for (const e of batch) {
+        e.services = e.services || {};
+        for (const key of keys) {
+          const ok = Math.random() < 0.68;
+          // tag：Gemini / GPT 解锁标签（谷歌服务里约一半地区可用 Gemini）
+          e.services[key] = { ok, ms: ok ? probeMs() : null, tag: ok && key !== 'twitter' && (key !== 'google' || Math.random() < 0.5) };
+        }
+      }
+      // 单项服务规则是硬筛选：保证前 40 名都可用（排序时不可用的排在后面）
+      if (rule !== 'balanced') {
+        batch.forEach((e, i) => { if (i < 40 && !e.services[rule].ok) e.services[rule] = { ok: true, ms: probeMs() + 400, tag: rule !== 'twitter' }; });
+      }
+      const unlocked = batch.reduce((n, e) => n + keys.filter((k) => e.services[k].ok).length, 0);
+      const passedList = batch.filter((e) => keys.every((k) => e.services[k].ok));
+      yield {
+        type: 'filter', rule, tested: batch.length, passed: passedList.length,
+        tagged: rule === 'balanced' ? undefined : passedList.filter((e) => e.services[rule].tag).length,
+        unlocked, unlocksTotal: batch.length * keys.length,
+      };
+    } else {
+      for (const e of batch) e.mbps = Math.round((20 + Math.random() * 380) * 100) / 100;
+      yield { type: 'filter', rule, tested: batch.length, passed: batch.length };
+    }
+  }
+
   await sleep(400);
   yield { type: 'add-written', count: 30 };
   await sleep(300);
   yield { type: 'config-updated' };
   await sleep(200);
-  const pools = ['104.16', '104.21', '104.24', '172.64', '172.67', '162.159', '188.114', '198.41', '141.101', '190.93'];
-  const top = [];
-  let ms = 62;
-  for (let i = 0; i < 30; i++) {
-    const p = pools[i % pools.length];
-    top.push({ ip: `${p}.${(i * 37) % 255}.${(i * 91) % 254 + 1}`, ms: Math.round(ms), rank: i + 1 });
-    ms += 4 + Math.random() * 14 * (1 + i / 12);
+  yield { type: 'result', rule, top: mockTop(usable, rule) };
+}
+
+/** 「魔戒」式节点名（与 lib/filter-rules.mjs nodeName 一致）：地区-优化[序号][-Gemini][-GPT] */
+function mockNodeName(region, seq, services = {}) {
+  const tags = [];
+  if (services.google?.tag || services.gemini?.tag) tags.push('Gemini');
+  if (services.openai?.tag) tags.push('GPT');
+  return `${region}-优化${seq > 1 ? seq : ''}${tags.length ? '-' + tags.join('-') : ''}`;
+}
+
+/** 给排好序的前 30 名补地区与节点名（mock 用） */
+function mockNameTop(list) {
+  const seq = new Map();
+  return list.slice(0, 30).map((e, i) => {
+    const region = MOCK_REGIONS[Math.floor(Math.random() * MOCK_REGIONS.length)];
+    seq.set(region, (seq.get(region) || 0) + 1);
+    return { ...e, region, name: mockNodeName(region, seq.get(region), e.services), rank: i + 1 };
+  });
+}
+
+/** 按规则对 mock 候选排序，取前 30（与 lib/filter-rules.mjs 的排序一致） */
+function mockTop(usable, rule) {
+  if (rule === 'latency') return mockNameTop(usable.slice(0, 30));
+  if (rule === 'speed') {
+    return mockNameTop(usable.filter((e) => Number.isFinite(e.mbps) && e.mbps > 0).sort((a, b) => b.mbps - a.mbps));
   }
-  yield { type: 'result', top };
+  if (rule === 'balanced') {
+    const scaler = (vals, invert) => {
+      const list = vals.filter(Number.isFinite);
+      if (!list.length) return () => 0;
+      const min = Math.min(...list), max = Math.max(...list);
+      return (v) => (!Number.isFinite(v) ? 0 : max === min ? 1 : invert ? 1 - (v - min) / (max - min) : (v - min) / (max - min));
+    };
+    const scored = usable.filter((e) => Number.isFinite(e.mbps));
+    const speedOf = scaler(scored.map((e) => e.mbps));
+    const latencyOf = scaler(scored.map((e) => e.ms), true);
+    for (const e of scored) {
+      const passed = Object.values(e.services).filter((s) => s.ok).length;
+      e.score = Math.round(100 * (0.5 * speedOf(e.mbps) + 0.25 * latencyOf(e.ms) + (0.25 * passed) / BALANCED_SERVICES.length));
+    }
+    return mockNameTop(scored.sort((a, b) => b.score - a.score || a.ms - b.ms).slice(0, 30));
+  }
+  // 谷歌服务：Gemini 可用地区排前面，再按响应时间
+  return mockNameTop(usable.slice(0, MOCK_STAGE_TOTAL.service)
+    .filter((e) => e.services[rule].ok)
+    .sort((a, b) => Number(!!b.services[rule].tag) - Number(!!a.services[rule].tag) || a.services[rule].ms - b.services[rule].ms || a.ms - b.ms)
+    .slice(0, 30));
 }
 
 async function mockStatus({ host }) {
@@ -319,11 +422,11 @@ function goStep(n) {
 
 function saveState() {
   const { token, ...safe } = STATE; // token 刻意排除，仅存内存
-  localStorage.setItem('edt-state', JSON.stringify(safe));
+  localStorage.setItem(storageKey, JSON.stringify(safe));
 }
 function loadState() {
   try {
-    const s = JSON.parse(localStorage.getItem('edt-state') || '{}');
+    const s = JSON.parse(localStorage.getItem(storageKey) || '{}');
     Object.assign(STATE, s);
     if (s.step) maxReachedStep = Math.max(maxReachedStep, s.step);
   } catch { /* 忽略坏状态 */ }
@@ -374,6 +477,8 @@ async function verify() {
 
   if (!data.success) {
     showAuthError(data.error || '验证失败');
+    // Token 本身有效但缺权限/缺域名时，后端会带上权限探测结果，照常渲染清单方便对照
+    if (data.perms) renderPerms(data.perms, data.missing || []);
     verifyBtn.textContent = '验证并继续';
     verifyBtn.disabled = token.length < 20;
     return;
@@ -401,18 +506,27 @@ function renderPerms(perms, missing) {
   panel.classList.remove('hidden');
   const grid = $('permGrid');
   grid.innerHTML = '';
-  const total = Object.keys(perms).length;
-  $('permsSummary').textContent = (total - missing.length) + ' / ' + total + ' 已通过';
-  $('permsSummary').className = 'summary ' + (missing.length === 0 ? 'ok' : 'err');
+  const entries = Object.entries(perms);
+  const passed = entries.filter(([, ok]) => ok === true).length;
+  const unchecked = entries.filter(([, ok]) => ok === null).length;
+  const summary = $('permsSummary');
+  summary.textContent = passed + ' / ' + entries.length + ' 已通过';
+  if (unchecked) summary.textContent += ' · ' + unchecked + ' 项未验证';
+  summary.className = 'summary ' + (passed === entries.length ? 'ok' : 'err');
 
-  for (const [name, ok] of Object.entries(perms)) {
+  for (const [name, ok] of entries) {
     const row = document.createElement('div');
-    row.className = 'perm-row ' + (ok ? 'ok' : 'err');
-    row.innerHTML = ok
-      ? '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 7.3l2.6 2.6L11 4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-      : '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M4 4l6 6M10 4l-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
     const span = document.createElement('span');
-    span.textContent = name;
+    if (ok === null) {
+      row.className = 'perm-row';
+      span.textContent = name + ' · 未验证';
+    } else {
+      row.className = 'perm-row ' + (ok ? 'ok' : 'err');
+      row.innerHTML = ok
+        ? '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3 7.3l2.6 2.6L11 4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M4 4l6 6M10 4l-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+      span.textContent = name;
+    }
     row.appendChild(span);
     grid.appendChild(row);
   }
@@ -470,6 +584,7 @@ function updateZone() {
   if (!z) return;
   STATE.zoneId = z.id;
   STATE.zoneName = z.name;
+  if (z.accountId) STATE.accountId = z.accountId;
   $('zoneSuffix').textContent = '.' + z.name; // 契约 #4：后缀实时显示
   updateHostPreview();
 }
@@ -529,9 +644,9 @@ async function prefillUuid(force = false) {
     uuidInput.value = d.uuid;
     clearFieldError(uuidInput, 'uuidHint');
     toast(`已沿用 ${projectName} 的 UUID（${d.uuid.slice(0, 8)}…）`);
-  } else if (d && d.success && d.uncertain) {
-    toast('未能确认是否已有部署（网络异常），已生成新 UUID；若此前部署过，请检查网络后重进此步，避免覆盖在用订阅');
-    genUUID();
+  } else if (!d?.success || d.uncertain) {
+    if (!userTouched) { STATE.uuid = ''; uuidInput.value = ''; }
+    toast('读取现有 UUID 失败，请重试或手动填写原 UUID');
   } else {
     if (!force && userTouched && uuidInput.value.trim()) return;
     genUUID(); // 确认首次部署
@@ -661,6 +776,7 @@ deployBtn.addEventListener('click', async () => {
     return;
   }
   deploying = true;
+  STATE.deploy = null;
   deployBtn.disabled = true;
   deployBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>部署中…';
   $('toOptimize').classList.add('hidden');
@@ -721,6 +837,67 @@ $('toOptimize').addEventListener('click', () => goStep(4));
 const optimizeBtn = $('optimizeBtn');
 let optimizing = false;
 
+/** 筛选规则下拉框：选项以后端 /api/rules 为准，无后端时用内置兜底 */
+async function loadRules() {
+  try {
+    const res = await fetch('/api/rules', { cache: 'no-store' });
+    const data = await res.json();
+    if (!data || !data.success || !Array.isArray(data.rules) || !data.rules.length) return;
+    RULES = {};
+    for (const r of data.rules) RULES[r.key] = r;
+  } catch {
+    return; // 无后端 / 网络失败：沿用内置规则
+  }
+  renderRuleSelect();
+}
+
+function renderRuleSelect() {
+  const sel = $('ruleSelect');
+  const groupLabels = ['性能排序', '服务筛选'];
+  sel.replaceChildren();
+  for (const label of groupLabels) {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    const keys = label === '性能排序' ? ['latency', 'speed', 'balanced'] : ['openai', 'gemini', 'twitter', 'google'];
+    for (const key of keys) {
+      if (Object.hasOwn(RULES, key)) group.append(new Option(RULES[key].label, key));
+    }
+    if (group.children.length) sel.append(group);
+  }
+  sel.value = Object.hasOwn(RULES, STATE.rule) ? STATE.rule : 'latency';
+  STATE.rule = sel.value;
+  updateRuleHelp();
+}
+
+function updateRuleHelp() {
+  const r = RULES[STATE.rule] || RULES.latency;
+  $('ruleHelp').textContent = r.hint;
+  $('ruleStages').textContent = '阶段：' + r.stages.map((s) => STAGE_LABELS[s] || s).join(' → ');
+}
+
+$('ruleSelect').addEventListener('change', (e) => {
+  STATE.rule = e.target.value;
+  updateRuleHelp();
+  saveState();
+});
+
+/** 多阶段进度：每个阶段各自 0→100%，进度条按阶段数折算为总进度 */
+const optRun = { index: 1, stages: 1 };
+
+function showOptStage(e) {
+  optRun.index = e.index || 1;
+  optRun.stages = e.total || 1;
+  $('optStage').textContent = `第 ${optRun.index}/${optRun.stages} 阶段 · ${e.label}${e.count ? '（' + e.count + ' 个 IP）' : ''}`;
+  updateOptProgress(0, e.count || 1);
+}
+
+function updateOptProgress(done, total) {
+  const ratio = total ? Math.min(1, done / total) : 0;
+  const pct = Math.round((((optRun.index - 1) + ratio) / optRun.stages) * 100);
+  $('optBarFill').style.width = pct + '%';
+  $('optProgressText').textContent = done + ' / ' + total + '（' + pct + '%）'; // 契约 #7
+}
+
 optimizeBtn.addEventListener('click', async () => {
   if (optimizing) return;
   if (!STATE.deploy) { toast('请先完成部署'); return; }
@@ -730,7 +907,11 @@ optimizeBtn.addEventListener('click', async () => {
     return;
   }
   optimizing = true;
+  const rule = RULES[STATE.rule] ? STATE.rule : 'latency';
+  const ruleLabel = RULES[rule].label;
+  const summary = {}; // 实测统计（tested/passed…），结果区摘要用
   optimizeBtn.disabled = true;
+  $('ruleSelect').disabled = true;
   optimizeBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>测速中…';
   $('toDone').classList.add('hidden');
   $('optError').classList.add('hidden');
@@ -746,28 +927,27 @@ optimizeBtn.addEventListener('click', async () => {
       '/api/optimize-ips',
       {
         token: STATE.token, accountId: STATE.deploy.accountId, kvId: STATE.deploy.kvId,
-        host: STATE.deploy.hostname, uuid: STATE.uuid, count: 30,
+        host: STATE.deploy.hostname, uuid: STATE.uuid, count: 30, rule,
       },
       (e) => {
-        if (e.type === 'start') {
-          $('optProgressText').textContent = '0 / ' + e.total;
-          $('optStage').textContent = '测速中…';
+        if (e.type === 'stage') {
+          showOptStage(e);
         } else if (e.type === 'progress') {
-          const pct = Math.round((e.done / e.total) * 100);
-          $('optBarFill').style.width = pct + '%';
-          $('optProgressText').textContent = e.done + ' / ' + e.total + '（' + pct + '%）'; // 契约 #7
+          updateOptProgress(e.done, e.total);
         } else if (e.type === 'tested') {
-          $('optStage').textContent = '可连 ' + e.reachable + ' 个，写入中…';
+          $('optStage').textContent = '可连 ' + e.reachable + ' 个' + (rule === 'latency' ? '，写入中…' : '，按「' + ruleLabel + '」继续实测…');
           $('ipNote').textContent = '候选中 ' + e.reachable + ' 个可达';
+        } else if (e.type === 'filter') {
+          Object.assign(summary, e);
         } else if (e.type === 'add-written') {
           toast('已写入 ' + e.count + ' 个优选 IP'); // 契约 #7：KV 写入 toast
         } else if (e.type === 'config-updated') {
           toast('已启用优选 IP（随机IP=false）'); // 契约 #7：配置切换 toast
         } else if (e.type === 'result') {
-          renderIPList(e.top);
+          renderIPList(e.top, e.rule || rule, summary, $('ipNote').textContent);
           $('optBarFill').style.width = '100%';
           $('optProgressText').textContent = '完成';
-          $('optStage').textContent = '优选完成，可进入下一步。';
+          $('optStage').textContent = '「' + ruleLabel + '」优选完成，可进入下一步。';
           $('toDone').classList.remove('hidden');
         } else if (e.type === 'error') {
           failMsg = e.message;
@@ -780,6 +960,7 @@ optimizeBtn.addEventListener('click', async () => {
   }
   optimizing = false;
   optimizeBtn.disabled = false;
+  $('ruleSelect').disabled = false;
 
   if (failMsg) {
     $('optErrorText').textContent = failMsg; // plan §3：错误内联持久化
@@ -790,21 +971,50 @@ optimizeBtn.addEventListener('click', async () => {
   }
 });
 
-function renderIPList(top) {
+/** 结果摘要：按规则写一句人话 */
+function resultNote(rule, s, fallback) {
+  if (rule === 'latency') return fallback;
+  if (s.tested === undefined) return fallback;
+  const head = '实测 ' + s.tested + ' 个 · ';
+  if (rule === 'balanced') return head + '服务探测通过 ' + (s.unlocked ?? '—') + ' / ' + (s.unlocksTotal ?? '—');
+  if (rule === 'google') return head + '谷歌可达 ' + s.passed + ' 个 · Gemini 入口可达 ' + (s.tagged ?? 0) + ' 个';
+  return head + (PASSED_LABEL[rule] || rule) + ' ' + s.passed + ' 个';
+}
+
+/** 服务 chip 的文案（谷歌服务额外显示 Gemini 是否可用） */
+function serviceChip(key, s) {
+  const ok = !!(s && s.ok);
+  const ms = ok && Number.isFinite(s.ms) ? s.ms + ' ms' : '';
+  if (!ok) return { cls: 'bad', name: SERVICE_LABELS[key], value: '不可用' };
+  if (key === 'google') return { cls: 'ok', name: '谷歌', value: ms || '可达' };
+  return { cls: 'ok', name: SERVICE_LABELS[key], value: ms || '可用' };
+}
+
+function renderIPList(top, rule, summary = {}, fallbackNote = '') {
   const list = $('ipList');
   list.innerHTML = '';
   $('ipCard').classList.remove('hidden');
+  $('ipNote').textContent = resultNote(rule, summary, fallbackNote);
+  const serviceKeys = rule === 'balanced' ? BALANCED_SERVICES : (SERVICE_LABELS[rule] ? [rule] : []);
+  const showSpeed = rule === 'speed' || rule === 'balanced';
+  const showScore = rule === 'balanced';
+  const mk = (cls, text) => {
+    const s = document.createElement('span');
+    s.className = cls;
+    s.textContent = text;
+    return s;
+  };
+  const chip = (cls, name, value) => {
+    const c = document.createElement('span');
+    c.className = 'chip' + (cls ? ' ' + cls : '');
+    c.append(mk('n', name), mk('b', value));
+    return c;
+  };
   for (const r of top) {
     const row = document.createElement('div');
     row.className = 'ip-row';
     const tier = r.ms <= 150 ? 't-fast' : r.ms <= 300 ? 't-mid' : 't-slow';
     const w = Math.min((r.ms / 500) * 100, 100).toFixed(1);
-    const mk = (cls, text) => {
-      const s = document.createElement('span');
-      s.className = cls;
-      s.textContent = text;
-      return s;
-    };
     const bar = document.createElement('span');
     bar.className = 'msbar';
     const fill = document.createElement('i');
@@ -812,6 +1022,28 @@ function renderIPList(top) {
     fill.style.width = w + '%';
     bar.appendChild(fill);
     row.append(mk('rank', '#' + r.rank), mk('ip', r.ip), bar, mk('ms', r.ms + ' ms'));
+
+    // 第二行：节点名（魔戒式：地区-优化[序号][-Gemini][-GPT]）+ 经节点实测的附加指标
+    const chips = [];
+    if (r.name) {
+      const c = document.createElement('span');
+      c.className = 'chip name';
+      c.textContent = r.name;
+      c.title = '写入节点配置的名称';
+      chips.push(c);
+    }
+    for (const key of serviceKeys) {
+      const t = serviceChip(key, r.services && r.services[key]);
+      chips.push(chip(t.cls, t.name, t.value));
+    }
+    if (showSpeed) chips.push(chip(Number.isFinite(r.mbps) ? '' : 'bad', '速率', Number.isFinite(r.mbps) ? r.mbps.toFixed(2) + ' Mbps' : '测速失败'));
+    if (showScore && Number.isFinite(r.score)) chips.push(chip('score', '综合', r.score + ' 分'));
+    if (chips.length) {
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.append(...chips);
+      row.appendChild(meta);
+    }
     list.appendChild(row);
   }
 }
@@ -897,7 +1129,7 @@ $('statusBtn').addEventListener('click', async () => {
 });
 
 $('restartBtn').addEventListener('click', () => {
-  localStorage.removeItem('edt-state'); // 契约 #8：清空存储并刷新
+  localStorage.removeItem(storageKey); // 契约 #8：清空存储并刷新
   location.reload();
 });
 
@@ -906,6 +1138,8 @@ $('restartBtn').addEventListener('click', () => {
 buildStageList();
 renderRail();
 loadState();
+renderRuleSelect();
+loadRules();
 if (STATE.step > 1 && STATE.zones.length) {
   setupStep2();
   goStep(STATE.step);

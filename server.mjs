@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { verifyToken, listZones, getPagesProject, listPagesDomains, canAccess } from './lib/cf-api.mjs';
 import { deploy } from './lib/deploy.mjs';
 import { buildCandidates, testBatch, toADDContent } from './lib/optimize-ips.mjs';
+import { FILTER_RULES, rankByRule } from './lib/filter-rules.mjs';
 import { MD5MD5, genUUID } from './lib/md5.mjs';
-import { getConfig, putConfig, disableRandomIP, putADD } from './lib/config.mjs';
+import { saveOptimizedAddresses } from './lib/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const app = express();
@@ -35,25 +36,51 @@ app.post('/api/verify-token', wrap(async (req, res) => {
   const v = await verifyToken(token);
   if (v.status !== 'active') throw new Error('Token 不可用');
   const zones = await listZones(token);
-  const accountId = zones[0]?.account?.id;
+  // 能列出域名不代表 Token 能访问该域名的 DNS 记录。
+  const dnsChecks = await Promise.all(zones.map((z) =>
+    canAccess(token, `/zones/${z.id}/dns_records?per_page=1`)));
+  const dnsZones = zones.filter((_, index) => dnsChecks[index]);
 
-  // 权限自检：探测各接口是否可调（名称与 Cloudflare Dashboard 一致）
-  const perms = {};
-  perms['Zone · Zone · Read'] = true; // listZones 成功即说明有
-  if (zones[0]) {
-    perms['Zone · DNS · Edit'] = await canAccess(token, `/zones/${zones[0].id}/dns_records?per_page=1`);
+  const candidates = dnsZones.length ? dnsZones : zones;
+  const accountIds = new Set(candidates.map((z) => z.account?.id).filter(Boolean));
+  if (!accountIds.size && v.account_id) accountIds.add(v.account_id);
+
+  const accountProbes = [
+    ['Account · Workers Scripts · Edit', 'workers/scripts'],
+    ['Account · Workers KV Storage · Edit', 'storage/kv/namespaces'],
+    ['Account · Cloudflare Pages · Edit', 'pages/projects'],
+  ];
+  const accountChecks = new Map(await Promise.all([...accountIds].map(async (id) => [
+    id,
+    await Promise.all(accountProbes.map(async ([name, path]) => [
+      name, await canAccess(token, `/accounts/${id}/${path}`),
+    ])),
+  ])));
+  const usableZones = dnsZones.filter((z) =>
+    accountChecks.get(z.account?.id)?.every(([, ok]) => ok));
+  const accountId = usableZones[0]?.account.id || accountIds.values().next().value;
+  const perms = {
+    'Zone · Zone · Read': zones.length ? true : null,
+    'Zone · DNS · Edit': zones.length ? dnsZones.length > 0 : null,
+    ...Object.fromEntries(accountChecks.get(accountId) || []),
+  };
+  const missing = Object.entries(perms).filter(([, ok]) => ok === false).map(([k]) => k);
+
+  if (!zones.length) {
+    // 没有域名可选就无法继续，但把已探测到的权限一并返回，前端照常渲染权限清单
+    const why = v.account_owned
+      ? 'Token 有效（账户所有 API Token），但看不到任何域名：请确认它有 Zone · Zone · Read 权限，且账号下已有状态为 Active 的域名。'
+      : 'Token 有效，但账号下没有状态为 Active 的域名，无法部署。';
+    res.json({ success: false, error: why, accountId, zones: [], perms, missing });
+    return;
   }
-  if (accountId) {
-    perms['Account · Workers Scripts · Edit'] = await canAccess(token, `/accounts/${accountId}/workers/scripts`);
-    perms['Account · Workers KV Storage · Edit'] = await canAccess(token, `/accounts/${accountId}/storage/kv/namespaces`);
-    perms['Account · Cloudflare Pages · Edit'] = await canAccess(token, `/accounts/${accountId}/pages/projects`);
-  }
-  const missing = Object.entries(perms).filter(([, ok]) => !ok).map(([k]) => k);
 
   res.json({
     success: true,
     accountId,
-    zones: zones.map((z) => ({ id: z.id, name: z.name, status: z.status })),
+    zones: usableZones.map((z) => ({
+      id: z.id, name: z.name, status: z.status, accountId: z.account.id,
+    })),
     perms,
     missing,
   });
@@ -123,9 +150,20 @@ app.post('/api/deploy', (req, res) => {
   });
 });
 
-/** 优选 IP 测速 + 写入 KV（SSE 流式进度） */
+/** 可选的筛选规则（第 4 步下拉框数据源） */
+app.get('/api/rules', (req, res) => {
+  res.json({
+    success: true,
+    rules: Object.entries(FILTER_RULES).map(([key, { label, hint, stages }]) => ({ key, label, hint, stages })),
+  });
+});
+
+/**
+ * 优选 IP 测速 + 按规则筛选 + 写入 KV（SSE 流式进度）
+ * body.rule = 筛选规则（lib/filter-rules.mjs FILTER_RULES 的键），默认 latency
+ */
 app.post('/api/optimize-ips', (req, res) => {
-  const { token, accountId, kvId, host, uuid, count = 30 } = req.body || {};
+  const { token, accountId, kvId, host, uuid, count = 30, rule = 'latency' } = req.body || {};
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -136,32 +174,54 @@ app.post('/api/optimize-ips', (req, res) => {
     send({ type: 'error', message: '缺少参数（token/accountId/kvId/host/uuid）' });
     return res.end();
   }
+  if (!Number.isInteger(count) || count < 1 || count > 30) {
+    send({ type: 'error', message: '优选 IP 数量应为 1 至 30 的整数' });
+    return res.end();
+  }
+  if (typeof rule !== 'string' || !Object.hasOwn(FILTER_RULES, rule)) {
+    send({ type: 'error', message: `未知筛选规则：${rule}` });
+    return res.end();
+  }
 
   (async () => {
+    const stages = FILTER_RULES[rule].stages.length;
     const ips = buildCandidates(16);
-    send({ type: 'start', total: ips.length });
+    send({ type: 'stage', stage: 'latency', label: 'TLS 握手延迟', index: 1, total: stages, count: ips.length });
     const ranked = await testBatch(ips, {
       concurrency: 50,
       sni: host,
       onProgress: (done, total) => {
-        if (done % 20 === 0 || done === total) send({ type: 'progress', done, total });
+        if (done % 20 === 0 || done === total) send({ type: 'progress', stage: 'latency', done, total });
       },
     });
     send({ type: 'tested', reachable: ranked.length });
 
-    const addContent = toADDContent(ranked, count);
-    await putADD(token, accountId, kvId, addContent);
-    send({ type: 'add-written', count: Math.min(count, ranked.length) });
+    // 按用户选择的规则继续实测并排序（latency 规则直接沿用延迟排序）
+    let stage = 'latency';
+    const list = await rankByRule(ranked, {
+      rule, host, uuid, count,
+      onStage: (s) => { stage = s.stage; send({ type: 'stage', ...s }); },
+      onProgress: (done, total) => send({ type: 'progress', stage, done, total }),
+      onSummary: (s) => send({ type: 'filter', rule, ...s }),
+    });
+    if (!list.length) throw new Error('没有符合规则的 IP');
 
-    const config = await getConfig(token, accountId, kvId);
-    if (config) {
-      disableRandomIP(config);
-      await putConfig(token, accountId, kvId, config);
-      send({ type: 'config-updated' });
-    }
+    const top = list.slice(0, count);
+    const addContent = toADDContent(top, count);
+    await saveOptimizedAddresses(token, accountId, kvId, addContent, () => {
+      send({ type: 'add-written', count: top.length });
+    });
+    send({ type: 'config-updated' });
     send({
       type: 'result',
-      top: ranked.slice(0, count).map((r, i) => ({ ip: r.ip, ms: Math.round(r.ms), rank: i + 1 })),
+      rule,
+      top: top.map((r, i) => ({
+        ip: r.ip, ms: Math.round(r.ms), rank: i + 1,
+        name: r.name || null, region: r.region || null,
+        mbps: Number.isFinite(r.mbps) ? Math.round(r.mbps * 100) / 100 : null,
+        score: Number.isFinite(r.score) ? r.score : null,
+        services: Object.fromEntries(Object.entries(r.services || {}).map(([k, v]) => [k, { ok: !!v.ok, ms: v.ms, tag: !!v.tag }])),
+      })),
     });
     res.end();
   })().catch((e) => {

@@ -4,7 +4,7 @@ Thanks for taking the time to contribute! :sparkles:
 
 ## Development Setup
 
-Requirements: Node.js ≥ 22 (the lockfile-pinned wrangler declares `engines: node >=22.0.0`)
+Requirements: Node.js 22.23+, 24.22+, or 26.12+ within the supported major versions in `package.json`. The project pins the Cloudflare CLI to `cf 1.0.0`.
 
 ```bash
 git clone https://github.com/Royo-Qiao/Cloudflare-Edgetunnel.git
@@ -19,7 +19,7 @@ Open `http://localhost:3000`.
 
 - `server.mjs` — local Express server exposing the Web wizard (`/api/*`)
 - `web/` — wizard frontend
-- `admin-ui/` — self-hosted admin pages deployed alongside the worker
+- `runtime/` — node protocol, subscription formats and authenticated administration
 - `lib/` — Cloudflare API helpers, config, IP optimization, deploy logic
 - `scripts/deploy-cli.mjs` — headless CLI deployment
 
@@ -43,5 +43,4 @@ via [SECURITY.md](SECURITY.md) (GitHub private vulnerability reporting).
 5. By participating, you agree to the [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 By contributing, you agree that your contributions will be licensed under the
-MIT License (files under `admin-ui/` remain subject to GPL-2.0 — see
-[NOTICE.md](NOTICE.md)).
+MIT License. See [NOTICE.md](NOTICE.md) for historical provenance.

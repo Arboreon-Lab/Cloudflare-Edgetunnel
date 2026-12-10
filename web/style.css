@@ -710,6 +710,45 @@ h1 {
 .lg-mid { background: color-mix(in oklab, var(--warn), var(--surface) 20%); }
 .lg-slow { background: color-mix(in oklab, var(--danger), var(--surface) 30%); }
 
+/* S4：筛选规则 */
+.rule-field { margin: var(--space-4) 0 var(--space-2); }
+.rule-note { font-size: var(--text-sm); color: var(--meta); margin-bottom: 0; }
+
+/* S4：结果行第二行 —— 经节点实测的附加指标 */
+.ip-row .meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -4px;
+}
+.ip-row .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  color: var(--fg-2);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.ip-row .chip b { font-family: var(--font-mono); font-weight: 500; color: var(--fg); }
+.ip-row .chip.ok { border-color: color-mix(in oklab, var(--success), var(--surface) 55%); color: var(--success); }
+.ip-row .chip.bad { border-color: color-mix(in oklab, var(--danger), var(--surface) 60%); color: var(--danger); text-decoration: line-through; }
+.ip-row .chip.score { border-color: color-mix(in oklab, var(--accent), var(--surface) 55%); color: var(--accent); }
+/* 节点名 chip：写入配置的名字，等宽字体、主文字色 */
+.ip-row .chip.name {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--fg);
+  background: var(--surface-warm);
+  border-color: transparent;
+}
+
 /* S5：成功圆标 */
 .check-roundel {
   width: 52px;
@@ -794,7 +833,7 @@ h1 {
   .shell { align-items: flex-start; flex-direction: column; gap: var(--space-2); }
   .panel { padding: var(--space-4) var(--space-4); }
   .ip-row { grid-template-columns: 32px minmax(0, 1fr) 56px; }
-  .ip-row .msbar { grid-column: 1 / -1; }
+  .ip-row .msbar, .ip-row .meta { grid-column: 1 / -1; }
   .uuid-group { flex-direction: column; }
   .st-msg { display: none; }
   .stage-row.running .st-msg, .stage-row.error .st-msg { display: block; font-size: 12px; }
