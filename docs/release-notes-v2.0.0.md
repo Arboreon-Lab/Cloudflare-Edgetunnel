@@ -3,7 +3,9 @@
 > **English summary below** | **从 v1.0.0 全面架构级重构**
 
 <p align="center">
-  <img src="https://github.com/Royo-Qiao/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="820" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
+  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="820" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
+  <br>
+  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4">观看有声演示 · MP4 · 33 秒</a>
 </p>
 
 ## 核心升级亮点（相比 v1.0.0）

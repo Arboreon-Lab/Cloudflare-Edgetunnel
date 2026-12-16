@@ -21,10 +21,12 @@ Cloudflare-Edgetunnel builds and deploys an independently maintained VLESS-over-
 
 ## Live Demo (v2.0.0)
 
-From creating a scoped API token with the official `cf` CLI to completing the 5-step deployment, IP optimization, and multi-format client import:
+Follow the five steps from authentication to subscription import. Watch how service filters narrow the results and how to inspect an exit IP. The demo uses simulated data.
 
 <p align="center">
-  <img src="https://github.com/Royo-Qiao/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
+  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
+  <br>
+  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4">Watch the full demo with sound · MP4 · 33 s</a>
 </p>
 
 > Want to preview the UI without touching Cloudflare? Start the app and visit `http://localhost:3000/?demo=1`.
@@ -80,7 +82,7 @@ Step 4 groups rules into **Performance** (`latency`, `speed`, `balanced`) and **
 ### Option 1: Local Web Wizard (Recommended)
 
 ```bash
-git clone https://github.com/Royo-Qiao/Cloudflare-Edgetunnel.git
+git clone https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel.git
 cd Cloudflare-Edgetunnel
 npm ci
 npm start

@@ -21,10 +21,12 @@
 
 ## 界面演示（v2.0.0）
 
-从官方 `cf` CLI 一键创建 Token 到完成五步部署、全量优选与多方式导入：
+从认证、配置到部署，再按服务筛选节点、查看出口 IP，最后导入订阅。演示使用模拟数据。
 
 <p align="center">
-  <img src="https://github.com/Royo-Qiao/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 部署与优选演示">
+  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 部署与优选演示">
+  <br>
+  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4">观看有声演示 · MP4 · 33 秒</a>
 </p>
 
 > 想先零风险体验界面流程？启动后直接访问 `http://localhost:3000/?demo=1`（演示模式不会创建任何 Cloudflare 资源）。
@@ -102,7 +104,7 @@
 ### 方式一：本地 Web 向导（推荐）
 
 ```bash
-git clone https://github.com/Royo-Qiao/Cloudflare-Edgetunnel.git
+git clone https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel.git
 cd Cloudflare-Edgetunnel
 npm ci
 npm start
