@@ -10,7 +10,6 @@
 
 <header class="shell" data-od-id="app-shell">
   <div class="wordmark" data-od-id="wordmark">Edgetunnel<span class="wm-sep">·</span><span class="wm-zh">Cloudflare</span></div>
-  <span class="badge" data-od-id="local-badge"><span class="badge-dot"></span>一切在本地运行</span>
 </header>
 
 <nav class="step-rail" id="stepRail" data-od-id="step-rail" aria-label="部署步骤"></nav>
@@ -19,9 +18,7 @@
 
   <!-- ═══════════ S1 认证 · 授权 ═══════════ -->
   <section class="screen" id="screen1" data-od-id="screen-auth">
-    <p class="eyebrow" data-od-id="auth-eyebrow">第 1 步 · 授权</p>
     <h1 data-od-id="auth-heading">在 Cloudflare 边缘，<br>搭建你的免费代理节点</h1>
-    <p class="lead" data-od-id="auth-lead">5 分钟一键完成 VLESS 节点部署与 IP 优选。</p>
 
     <div class="error-banner hidden" id="errorBanner" data-od-id="auth-error-banner" role="alert">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 5v3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><circle cx="8" cy="11" r="0.9" fill="currentColor"></circle></svg>
@@ -29,27 +26,33 @@
     </div>
 
     <div class="field" data-od-id="token-field">
-      <label class="field-label" for="tokenInput">Cloudflare API Token</label>
+      <div class="field-line">
+        <label class="field-label" for="tokenInput">Cloudflare API Token</label>
+        <a class="text-link" id="tokenLink" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">创建 Token <span aria-hidden="true">↗</span></a>
+      </div>
       <div class="token-wrap">
-        <input id="tokenInput" data-od-id="token-input" type="password" placeholder="粘贴你的 API Token…" autocomplete="off" spellcheck="false">
+        <input id="tokenInput" data-od-id="token-input" type="password" placeholder="粘贴 API Token" aria-describedby="errorText" autocomplete="off" spellcheck="false">
         <button type="button" class="token-toggle" id="tokenToggle" data-od-id="token-toggle" aria-label="显示 Token">
           <svg id="eyeOn" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M1.5 8.5S4 4.2 8.5 4.2 15.5 8.5 15.5 8.5 13 12.8 8.5 12.8 1.5 8.5 1.5 8.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path><circle cx="8.5" cy="8.5" r="2.2" stroke="currentColor" stroke-width="1.4"></circle></svg>
           <svg id="eyeOff" class="hidden" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path><path d="M6.8 4.6A7.6 7.6 0 0 1 8.5 4.2c4.5 0 7 4.3 7 4.3a13.6 13.6 0 0 1-2.3 2.6M4.4 5.7A12.9 12.9 0 0 0 1.5 8.5S4 12.8 8.5 12.8c.7 0 1.4-.1 2-.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
         </button>
       </div>
-      <span class="field-help">在 <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Cloudflare Dashboard</a> 创建 Custom Token，需要以下权限：</span>
     </div>
 
-    <ul class="perm-chips" data-od-id="perm-chips">
-      <li><code>Zone : Zone : Read</code></li>
-      <li><code>Zone : DNS : Edit</code></li>
-      <li><code>Account : Workers Scripts : Edit</code></li>
-      <li><code>Account : Workers KV Storage : Edit</code></li>
-      <li><code>Account : Cloudflare Pages : Edit</code></li>
-    </ul>
-
     <div class="actions" data-od-id="auth-actions">
-      <button class="btn btn-primary" id="verifyBtn" data-od-id="verify-btn" disabled="">验证并继续</button>
+      <button class="btn btn-primary" id="verifyBtn" data-od-id="verify-btn" disabled>验证并继续</button>
+      <button class="disclosure" id="permissionsToggle" type="button" aria-expanded="false" aria-controls="permissions">所需权限</button>
+    </div>
+
+    <div id="permissions" class="hidden">
+      <p class="field-help">创建自定义 Token 时，选择以下 5 项权限。</p>
+      <ul class="perm-chips" data-od-id="perm-chips">
+        <li><code>Zone : Zone : Read</code></li>
+        <li><code>Zone : DNS : Edit</code></li>
+        <li><code>Account : Workers Scripts : Edit</code></li>
+        <li><code>Account : Workers KV Storage : Edit</code></li>
+        <li><code>Account : Cloudflare Pages : Edit</code></li>
+      </ul>
     </div>
 
     <div class="panel hidden" id="permsPanel" data-od-id="perms-panel">
@@ -59,22 +62,17 @@
       </div>
       <div class="perm-grid" id="permGrid"></div>
       <div class="perm-warn hidden" id="permWarn">
-        缺少以下权限，部署会在第 3 步失败。请到
-        <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Cloudflare Dashboard</a>
-        编辑 Token 并勾选：
-        <ul id="permMissing"></ul>
+        <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">补全 Token 权限 ↗</a>
       </div>
     </div>
   </section>
 
   <!-- ═══════════ S2 配置 · 参数设置 ═══════════ -->
   <section class="screen hidden" id="screen2" data-od-id="screen-config">
-    <p class="eyebrow" data-od-id="config-eyebrow">第 2 步 · 配置</p>
-    <h1 data-od-id="config-heading">选择域名，生成节点参数</h1>
-    <p class="lead" data-od-id="config-lead">节点将部署到所选子域。迁移已有订阅时请沿用原 UUID。Pages 直连已验证 Google 和 Gemini。OpenAI API 和 X 可配置自有 HTTPS 出口；切换生产前请在目标环境验收。</p>
+    <h1 data-od-id="config-heading">配置节点地址</h1>
 
     <div class="field" id="zoneField" data-od-id="zone-field">
-      <label class="field-label" for="zoneInput">域名（Zone）</label>
+      <label class="field-label" for="zoneInput">域名</label>
       <div class="select-wrap">
         <select id="zoneInput" data-od-id="zone-input"></select>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.5L7 9l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
@@ -84,25 +82,29 @@
     <div class="field" data-od-id="sub-field">
       <label class="field-label" for="subInput">子域名</label>
       <div class="suffix-group">
-        <input id="subInput" data-od-id="sub-input" type="text" value="cloudflare-edgetunnel" autocomplete="off" spellcheck="false">
+        <input id="subInput" aria-describedby="subHint" data-od-id="sub-input" type="text" maxlength="63" value="cloudflare-edgetunnel" placeholder="cloudflare-edgetunnel" autocapitalize="none" autocomplete="off" spellcheck="false">
         <span class="suffix" id="zoneSuffix" data-od-id="zone-suffix">.example.com</span>
       </div>
-      <span class="field-hint hidden" id="subHint" data-od-id="sub-hint">子域名只能包含字母、数字与连字符。</span>
+      <span class="field-hint hidden" id="subHint" data-od-id="sub-hint">请使用字母、数字和连字符，首尾不能是连字符。</span>
     </div>
 
-    <div class="field" data-od-id="uuid-field">
-      <label class="field-label" for="uuidInput">节点 UUID</label>
-      <div class="uuid-group">
-        <input id="uuidInput" data-od-id="uuid-input" type="text" autocomplete="off" spellcheck="false" placeholder="自动生成中…">
-        <button type="button" class="btn btn-secondary" id="genUuidBtn" data-od-id="gen-uuid-btn">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M11.8 7A4.8 4.8 0 1 1 7 2.2c1.9 0 3.4.9 4.2 2.3M11.5 2v2.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-          重新生成
-        </button>
+    <p class="host-preview" data-od-id="host-preview"><span>节点地址</span><code id="hostPreview"></code></p>
+
+    <details class="uuid-settings" id="uuidDetails">
+      <summary>节点 UUID <span id="uuidState" role="status">自动生成</span></summary>
+      <div class="field" data-od-id="uuid-field">
+        <label class="visually-hidden" for="uuidInput">节点 UUID</label>
+        <div class="uuid-group">
+          <input id="uuidInput" aria-describedby="uuidHint" data-od-id="uuid-input" type="text" autocomplete="off" spellcheck="false" placeholder="自动生成中…">
+          <button type="button" class="btn btn-secondary" id="genUuidBtn" data-od-id="gen-uuid-btn">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M11.8 7A4.8 4.8 0 1 1 7 2.2c1.9 0 3.4.9 4.2 2.3M11.5 2v2.5H9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            重新生成
+          </button>
+        </div>
+        <span class="field-hint hidden" id="uuidHint" data-od-id="uuid-hint">UUID 格式不正确，应为 36 位（含连字符）。</span>
+        <span class="field-help">迁移订阅时请沿用原 UUID。</span>
       </div>
-      <span class="field-hint hidden" id="uuidHint" data-od-id="uuid-hint">UUID 格式不正确，应为 36 位（含连字符）。</span>
-    </div>
-
-    <p class="host-preview" data-od-id="host-preview">节点地址：<code id="hostPreview">cloudflare-edgetunnel.example.com</code></p>
+    </details>
 
     <div class="actions" data-od-id="config-actions">
       <button class="btn btn-secondary" id="back2" data-od-id="config-back">
@@ -115,35 +117,25 @@
 
   <!-- ═══════════ S3 部署 · 进行中 ═══════════ -->
   <section class="screen hidden" id="screen3" data-od-id="screen-deploy">
-    <p class="eyebrow" data-od-id="deploy-eyebrow">第 3 步 · 部署</p>
-    <h1 data-od-id="deploy-heading">部署到 Cloudflare Pages</h1>
-    <p class="lead" data-od-id="deploy-lead">将 Worker 代码、KV 存储与自定义域一次性配置完成。全过程实时可见。</p>
+    <h1 data-od-id="deploy-heading">部署或接入节点</h1>
 
     <p class="context-bar" data-od-id="deploy-context">
       <span class="cb-label">部署目标</span>
       <code id="ctxHost" data-od-id="ctx-host">—</code>
-      <span class="cb-sep" aria-hidden="true">·</span>
-      <span class="cb-label">UUID</span>
-      <code id="ctxUuid" data-od-id="ctx-uuid">—</code>
+      <span class="context-id">
+        <span class="cb-label">UUID</span>
+        <code id="ctxUuid" data-od-id="ctx-uuid">—</code>
+      </span>
     </p>
 
-    <div class="panel" data-od-id="stage-panel">
-      <div class="panel-head">
-        <h2>部署阶段</h2>
-        <span class="summary" id="stageProgress" data-od-id="stage-progress">等待开始</span>
-      </div>
-      <div class="stage-bar" aria-hidden="true"><div class="stage-bar-fill" id="stageBarFill"></div></div>
-      <ol class="stage-list" id="stageList" data-od-id="stage-list"></ol>
-    </div>
-
-    <div class="console" data-od-id="console">
-      <button type="button" class="console-toggle" id="consoleToggle" data-od-id="console-toggle" aria-expanded="true" aria-controls="consoleWrap">
-        <svg class="chev" width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true"><path d="M4.5 2.5L8 6.5l-3.5 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-        原始日志
+    <div class="actions" data-od-id="deploy-actions">
+      <button class="btn btn-secondary" id="back3" data-od-id="deploy-back">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M9 2.5L4.5 7 9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        返回
       </button>
-      <div class="console-wrap" id="consoleWrap">
-        <div class="console-log" id="deployLog" data-od-id="deploy-log" aria-live="polite"></div>
-      </div>
+      <button class="btn btn-secondary" type="button" id="reuseExisting">使用现有节点</button>
+      <button class="btn btn-primary" id="deployBtn" data-od-id="deploy-btn">部署到 Pages</button>
+      <button class="btn btn-primary hidden" id="toOptimize" data-od-id="to-optimize-btn">优选 IP</button>
     </div>
 
     <div class="error-banner hidden" id="deployError" data-od-id="deploy-error" role="alert">
@@ -151,37 +143,61 @@
       <span id="deployErrorText"></span>
     </div>
 
-    <div class="actions" data-od-id="deploy-actions">
-      <button class="btn btn-secondary" id="back3" data-od-id="deploy-back">
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M9 2.5L4.5 7 9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-        返回
+    <p class="field-help hidden" id="reuseNodeStatus" role="status"></p>
+
+    <div class="panel hidden" id="stagePanel" data-od-id="stage-panel">
+      <div class="panel-head">
+        <h2>部署阶段</h2>
+        <span class="summary" id="stageProgress" role="status" data-od-id="stage-progress">等待开始</span>
+      </div>
+      <div class="stage-bar" role="progressbar" aria-label="部署进度" aria-valuemin="0" aria-valuemax="100"><div class="stage-bar-fill" id="stageBarFill"></div></div>
+      <ol class="stage-list" id="stageList" data-od-id="stage-list"></ol>
+    </div>
+
+    <div class="console hidden" id="consolePanel" data-od-id="console">
+      <button type="button" class="console-toggle" id="consoleToggle" data-od-id="console-toggle" aria-expanded="false" aria-controls="consoleWrap">
+        <svg class="chev" width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true"><path d="M4.5 2.5L8 6.5l-3.5 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        原始日志
       </button>
-      <button class="btn btn-primary" id="deployBtn" data-od-id="deploy-btn">开始部署</button>
-      <button class="btn btn-primary hidden" id="toOptimize" data-od-id="to-optimize-btn">下一步：优选 IP</button>
+      <div class="console-wrap hidden" id="consoleWrap">
+        <div class="console-log" id="deployLog" data-od-id="deploy-log" aria-live="polite"></div>
+      </div>
     </div>
   </section>
 
   <!-- ═══════════ S4 优选 IP · 节点优选 ═══════════ -->
   <section class="screen hidden" id="screen4" data-od-id="screen-optimize">
-    <p class="eyebrow" data-od-id="opt-eyebrow">第 4 步 · 优选 IP</p>
-    <h1 data-od-id="opt-heading">测速并筛选优选 IP</h1>
-    <p class="lead" data-od-id="opt-lead">对 Cloudflare 边缘候选 IP 逐一测速，再按所选规则筛选，把前 30 名写入节点配置。</p>
+    <h1 data-od-id="opt-heading">优选 IP</h1>
+    <p class="context-bar hidden" id="reusedNodeNote" role="status"></p>
 
     <div class="panel" id="ruleCard" data-od-id="rule-card">
-      <div class="panel-head">
-        <h2>筛选规则</h2>
-        <span class="summary" id="ruleStages">1 个阶段</span>
-      </div>
       <div class="field rule-field">
-        <label class="field-label" for="ruleSelect">按哪种规则筛选节点</label>
-        <div class="select-wrap">
-          <select id="ruleSelect" data-od-id="rule-select" aria-describedby="ruleHelp"><option value="latency">延迟优先（默认）</option></select>
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.5L7 9l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        <div class="field-line">
+          <label class="field-label" id="ruleLabel" for="ruleSelect">筛选规则</label>
+          <button type="button" class="disclosure" id="ruleExplain" aria-controls="ruleDetails" aria-expanded="false">测速说明</button>
+        </div>
+        <div class="rule-picker" id="rulePicker">
+          <button type="button" class="rule-trigger" id="ruleSelect" data-od-id="rule-select"
+            aria-haspopup="listbox" aria-expanded="false" aria-controls="ruleOptions"
+            aria-labelledby="ruleLabel ruleValue" aria-describedby="ruleHelp">
+            <span id="ruleValue">延迟优先（默认）</span>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M3.5 5.5L7 9l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </button>
+          <div class="rule-options" id="ruleOptions" role="listbox" aria-labelledby="ruleLabel" hidden></div>
         </div>
         <span class="field-help" id="ruleHelp" data-od-id="rule-help">只测到 Cloudflare 边缘的 TLS 握手延迟，按延迟从低到高。</span>
       </div>
-      <p class="rule-note">服务类规则会经已部署的节点真实访问对应站点，只保留可用的 IP；速率与综合规则会经节点实测下载速率，只保留有测速结果的 IP。</p>
-      <p class="rule-note">节点名示例 <code class="inline-code">新加坡-优化2-Gemini-GPT</code>。地区取自候选 IP 的 Cloudflare 机房。<code class="inline-code">-Gemini</code> 和 <code class="inline-code">-GPT</code> 分别表示 Gemini 网页入口和 OpenAI API 探测通过。</p>
+      <div id="ruleDetails" class="hidden">
+        <p id="ruleStages" class="rule-note"></p>
+        <p id="ruleDetail" class="rule-note"></p>
+        <p class="rule-note">节点名按入口机房命名。服务延迟从本机连接节点起算，综合优选显示成功响应的中位数。</p>
+      </div>
+      <div class="actions test-actions">
+        <button class="btn btn-primary hidden" id="toDone" data-od-id="to-done-btn">导入订阅</button>
+        <button class="btn btn-primary" id="optimizeBtn" data-od-id="optimize-btn">测速并更新</button>
+        <button class="btn btn-secondary hidden" id="cancelTest">停止测速</button>
+        <button class="btn btn-secondary hidden" id="viewExistingSubscription" type="button">查看现有订阅</button>
+      </div>
     </div>
 
     <div class="panel hidden" id="optProgressCard" data-od-id="opt-progress-card">
@@ -189,22 +205,39 @@
         <h2>测速进度</h2>
         <span class="summary mono" id="optProgressText" data-od-id="opt-progress-text">准备中…</span>
       </div>
-      <div class="opt-bar" aria-hidden="true"><div class="opt-bar-fill" id="optBarFill"></div></div>
-      <p class="opt-stage" id="optStage" data-od-id="opt-stage">正在建立候选清单…</p>
-    </div>
-
-    <div class="panel hidden" id="ipCard" data-od-id="ip-card">
-      <div class="panel-head">
-        <h2>优选结果 · 前 30 名</h2>
-        <span class="summary" id="ipNote" data-od-id="ip-note"></span>
-      </div>
-      <div class="ip-list" id="ipList" data-od-id="ip-list"></div>
-      <p class="legend" data-od-id="ip-legend">延迟分级：<span class="lg lg-fast"></span>≤ 150ms　<span class="lg lg-mid"></span>≤ 300ms　<span class="lg lg-slow"></span>&gt; 300ms</p>
+      <div class="opt-bar" role="progressbar" aria-label="测速进度" aria-valuemin="0" aria-valuemax="100"><div class="opt-bar-fill" id="optBarFill"></div></div>
+      <p class="opt-stage" id="optStage" role="status" data-od-id="opt-stage">正在建立候选清单…</p>
     </div>
 
     <div class="error-banner hidden" id="optError" data-od-id="opt-error" role="alert">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 5v3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><circle cx="8" cy="11" r="0.9" fill="currentColor"></circle></svg>
-      <span id="optErrorText"></span>
+      <div>
+        <span id="optErrorText"></span>
+        <details id="quotaReport" class="hidden">
+          <summary>查看详情</summary>
+          <p id="quotaReason"></p>
+        </details>
+      </div>
+    </div>
+
+    <div class="panel hidden" id="ipCard" data-od-id="ip-card">
+      <div class="panel-head">
+        <h2 id="ipResultsHeading">优选结果</h2>
+        <span class="summary" id="ipNote" data-od-id="ip-note"></span>
+      </div>
+      <div id="serviceFilter" class="hidden" role="group" aria-label="按可用服务筛选"></div>
+      <div class="ip-list" id="ipList" data-od-id="ip-list"></div>
+      <p class="legend" data-od-id="ip-legend">延迟分级：<span class="lg lg-fast"></span>≤ 150ms　<span class="lg lg-mid"></span>≤ 300ms　<span class="lg lg-slow"></span>&gt; 300ms</p>
+    </div>
+
+    <div class="panel" id="exitCard">
+      <div class="panel-head">
+        <h2>出口检测</h2>
+        <button class="btn btn-secondary btn-sm" id="checkExits" type="button">只测当前订阅</button>
+      </div>
+      <p class="rule-note">经 IPQuery 检查三次，查看地区和 IP 变化。</p>
+      <p id="exitSummary" class="hidden" role="status"></p>
+      <div id="exitRows" class="hidden"></div>
     </div>
 
     <div class="actions" data-od-id="opt-actions">
@@ -212,56 +245,60 @@
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M9 2.5L4.5 7 9 11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
         返回
       </button>
-      <button class="btn btn-primary" id="optimizeBtn" data-od-id="optimize-btn">开始测速</button>
-      <button class="btn btn-primary hidden" id="toDone" data-od-id="to-done-btn">下一步</button>
     </div>
   </section>
 
-  <!-- ═══════════ S5 完成 · 部署成功 ═══════════ -->
+  <!-- S5 导入 -->
   <section class="screen hidden" id="screen5" data-od-id="screen-done">
-    <div class="check-roundel" data-od-id="done-check">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-    </div>
-    <p class="eyebrow" data-od-id="done-eyebrow">第 5 步 · 完成</p>
-    <h1 data-od-id="done-heading">Edgetunnel已完成部署</h1>
-    <p class="lead" data-od-id="done-lead">节点 <code class="inline-code" id="doneHost">—</code> 已在 Cloudflare 边缘上线。把订阅地址导入客户端即可使用。</p>
+    <h1 data-od-id="done-heading">订阅已就绪</h1>
+    <p class="lead" data-od-id="done-lead"><code class="inline-code" id="doneHost">—</code></p>
 
     <div class="panel" data-od-id="urls-panel">
-      <div class="panel-head"><h2>接入信息</h2></div>
+      <div class="panel-head"><h2>导入订阅</h2><span class="summary">FlClash</span></div>
       <div class="copy-row" data-od-id="sub-row">
         <div class="cr-main">
-          <span class="cr-label">订阅地址</span>
-          <code class="cr-value" id="subUrl">…</code>
+          <span class="cr-label">订阅链接</span>
+          <code class="cr-value" id="subUrl" tabindex="0" title="显示完整链接">…</code>
         </div>
-        <button class="btn btn-secondary btn-copy" data-copy="subUrl" data-od-id="copy-sub">复制</button>
+        <button class="btn btn-secondary btn-copy" data-copy="subUrl" data-od-id="copy-sub" aria-live="polite" disabled>复制</button>
       </div>
-      <div class="copy-row" data-od-id="admin-row">
+      <div class="copy-row">
         <div class="cr-main">
-          <span class="cr-label">管理面板</span>
-          <code class="cr-value" id="adminUrl">…</code>
+          <span class="cr-label">二维码</span>
+          <p>扫码同步订阅</p>
         </div>
-        <button class="btn btn-secondary btn-copy" data-copy="adminUrl" data-od-id="copy-admin">复制</button>
+        <button class="btn btn-secondary btn-copy" type="button" id="showSubscriptionQr" disabled>显示二维码</button>
       </div>
-      <div class="copy-row" data-od-id="pwd-row">
+      <div class="copy-row">
         <div class="cr-main">
-          <span class="cr-label">访问密码（UUID）</span>
-          <code class="cr-value" id="pwdValue">…</code>
+          <span class="cr-label">配置文件</span>
+          <p>保存当前快照</p>
         </div>
-        <button class="btn btn-secondary btn-copy" data-copy="pwdValue" data-od-id="copy-pwd">复制</button>
+        <button class="btn btn-secondary btn-copy" type="button" id="downloadSubscription" disabled>下载 YAML</button>
       </div>
+      <p class="field-help hidden" id="importFeedback" role="status"></p>
     </div>
+
+    <dialog class="subscription-dialog" id="subscriptionQrDialog" aria-labelledby="subscriptionQrTitle">
+      <h2 id="subscriptionQrTitle">扫描订阅二维码</h2>
+      <img id="subscriptionQrImage" width="300" height="300" alt="当前节点的远程订阅二维码">
+      <form method="dialog">
+        <button type="button" class="btn btn-secondary" id="saveSubscriptionQr">保存 PNG</button>
+        <button class="btn btn-secondary" autofocus>关闭</button>
+      </form>
+    </dialog>
 
     <div class="panel" data-od-id="status-panel">
       <div class="panel-head">
         <h2>节点状态</h2>
-        <button class="btn btn-secondary btn-sm" id="statusBtn" data-od-id="status-btn">检测节点状态</button>
+        <button class="btn btn-secondary btn-sm" id="statusBtn" data-od-id="status-btn">检测状态</button>
       </div>
-      <p class="status-hint" id="statusHint" data-od-id="status-hint">尚未检测。将查询 Pages 项目、自定义域与存活节点数。</p>
+      <p class="status-hint hidden" id="statusHint" data-od-id="status-hint"></p>
       <div class="summary-list hidden" id="statusRows" data-od-id="status-rows">
         <div class="summary-row"><span class="k">Pages 项目</span><span class="v" id="stProject">—</span></div>
         <div class="summary-row"><span class="k">默认域</span><span class="v" id="stSubdomain">—</span></div>
         <div class="summary-row"><span class="k">自定义域</span><span class="v" id="stDomains">—</span></div>
-        <div class="summary-row"><span class="k">存活节点</span><span class="v" id="stNodes">—</span></div>
+        <div class="summary-row"><span class="k">订阅节点数</span><span class="v" id="stNodes">—</span></div>
       </div>
     </div>
 

@@ -1,8 +1,9 @@
 import { relayHost } from './egress-policy.mjs';
 
 export async function openOutbound(target, env, connect) {
-  const host = relayHost(target.hostname, target.port);
-  if (!host || (!env.EGRESS_URL && !env.EGRESS_TOKEN)) {
+  const configured = env.EGRESS_URL || env.EGRESS_TOKEN;
+  const host = configured && relayHost(target.hostname, target.port);
+  if (!host) {
     return connect({ hostname: target.hostname, port: target.port });
   }
   const url = new URL(env.EGRESS_URL);
@@ -27,8 +28,10 @@ export async function openOutbound(target, env, connect) {
     signal: AbortSignal.timeout(10000),
   });
   const ws = response.webSocket;
-  if (response.status !== 101 || !ws)
+  if (response.status !== 101 || !ws) {
+    await response.body?.cancel();
     throw new Error('Egress handshake failed');
+  }
   ws.binaryType = 'arraybuffer';
   const close = () => {
     try {
@@ -47,7 +50,7 @@ export async function openOutbound(target, env, connect) {
         };
         ws.addEventListener('message', (event) => {
           if (ended) return;
-          if (typeof event.data === 'string' || controller.desiredSize < 0) {
+          if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > controller.desiredSize) {
             finish(Error('Invalid or oversized relay stream'));
             close();
             return;

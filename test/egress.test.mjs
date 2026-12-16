@@ -3,11 +3,20 @@ import assert from 'node:assert/strict';
 import { openOutbound } from '../runtime/outbound.mjs';
 import { relayHost } from '../runtime/egress-policy.mjs';
 
-test('Relay is restricted to the two exact HTTPS destinations', () => {
+test('Relay accepts ChatGPT dependencies and X over HTTPS only', () => {
   assert.equal(relayHost('API.OPENAI.COM.', 443), 'api.openai.com');
+  assert.equal(relayHost('ws.chatgpt.com', 443), 'ws.chatgpt.com');
+  assert.equal(relayHost('images.workoscdn.com', 443), 'images.workoscdn.com');
+  assert.equal(relayHost('files.oaiusercontent.com', 443), 'files.oaiusercontent.com');
+  assert.equal(relayHost('api.x.com', 443), 'api.x.com');
+  assert.equal(relayHost('pbs.twimg.com', 443), 'pbs.twimg.com');
+  assert.equal(relayHost('t.co', 443), 't.co');
   for (const [host, port] of [
     ['x.com', 80],
     ['x.com.example', 443],
+    ['bad-twimg.com', 443],
+    ['badchatgpt.com', 443],
+    ['chatgpt.com.bad.test', 443],
     ['api.openai.com.extra', 443],
     ['127.0.0.1', 443],
   ])

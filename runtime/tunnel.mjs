@@ -1,16 +1,19 @@
 import { openOutbound } from './outbound.mjs';
 // VLESS v0 over WebSocket. Parse the complete authenticated header before opening a socket.
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const hex = (n) => n.toString(16).padStart(2, '0');
+const hex = Array.from({ length: 256 }, (_, n) => n.toString(16).padStart(2, '0'));
+const dnsType = 'application/dns-message';
 
 export function parseRequest(bytes, uuid) {
   if (bytes.length < 18) return null;
-  if (
-    bytes[0] !== 0 ||
-    Array.from(bytes.subarray(1, 17), hex).join('') !==
-      uuid.replaceAll('-', '').toLowerCase()
-  )
-    throw Error('Invalid credentials');
+  const id = uuid.replaceAll('-', '').toLowerCase();
+  let mismatch = bytes[0] | (id.length ^ 32);
+  for (let i = 0; i < 16; i++) {
+    const pair = hex[bytes[i + 1]];
+    mismatch |= id.charCodeAt(2 * i) ^ pair.charCodeAt(0);
+    mismatch |= id.charCodeAt(2 * i + 1) ^ pair.charCodeAt(1);
+  }
+  if (mismatch) throw Error('Invalid credentials');
   let i = 18 + bytes[17];
   if (bytes.length < i + 4) return null;
   const command = bytes[i++];
@@ -53,15 +56,10 @@ export function serveTunnel(request, uuid, connect, env = {}) {
   const [client, ws] = Object.values(new WebSocketPair());
   ws.binaryType = 'arraybuffer';
   ws.accept();
-  let header = new Uint8Array(),
-    dns = new Uint8Array(),
-    mode = 0;
-  let socket,
-    writer,
-    finished = false,
-    pending = 0,
-    chain = Promise.resolve();
-  const timer = setTimeout(() => close(1008), 10000);
+  let header = new Uint8Array(), dns = new Uint8Array();
+  let mode = 0, finished = false, pending = 0;
+  let socket, writer, chain = Promise.resolve();
+  const timer = setTimeout(() => close(mode ? 1011 : 1008), 10000);
   function close(code = 1000) {
     if (finished) return;
     finished = true;
@@ -78,35 +76,26 @@ export function serveTunnel(request, uuid, connect, env = {}) {
       header = join(header, data);
       const target = parseRequest(header, uuid);
       if (!target) return;
-      clearTimeout(timer);
       mode = target.command;
       data = header.subarray(target.offset);
-      header = new Uint8Array();
+      header = null;
       if (mode === 1) {
         socket = await openOutbound(target, env, connect);
-        if (finished) {
-          await socket.close().catch(() => {});
-          return;
-        }
         socket.closed?.catch(() => close(1011));
-        writer = socket.writable.getWriter();
+        if (finished) {
+          socket.opened.catch(() => {});
+          return socket.close().catch(() => {});
+        }
         await socket.opened;
         if (finished) return;
+        writer = socket.writable.getWriter();
       }
+      clearTimeout(timer);
       ws.send(new Uint8Array([0, 0]));
-      if (socket)
-        socket.readable
-          .pipeTo(
-            new WritableStream({
-              write(chunk) {
-                ws.send(chunk);
-              },
-            }),
-          )
-          .then(
-            () => close(),
-            () => close(1011),
-          );
+      if (socket) {
+        const downstream = new WritableStream({ write: chunk => ws.send(chunk) });
+        socket.readable.pipeTo(downstream).then(() => close(), () => close(1011));
+      }
     }
     if (mode === 1) {
       if (data.length) await writer.write(data);
@@ -119,34 +108,26 @@ export function serveTunnel(request, uuid, connect, env = {}) {
       if (dns.length < size + 2) break;
       const response = await fetch('https://cloudflare-dns.com/dns-query', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/dns-message',
-          Accept: 'application/dns-message',
-        },
-        body: dns.slice(2, size + 2),
+        headers: { 'Content-Type': dnsType, Accept: dnsType },
+        body: dns.subarray(2, size + 2),
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw Error('DNS lookup failed');
       const answer = new Uint8Array(await response.arrayBuffer());
       if (answer.length > 65535) throw Error('Oversized DNS reply');
-      ws.send(
-        join(new Uint8Array([answer.length >> 8, answer.length & 255]), answer),
-      );
-      dns = dns.slice(size + 2);
+      ws.send(join(Uint8Array.of(answer.length >> 8, answer.length & 255), answer));
+      dns = dns.length === size + 2 ? new Uint8Array() : dns.subarray(size + 2);
     }
   }
   function enqueue(frame) {
     if (finished) return;
-    if (
-      !(frame instanceof ArrayBuffer) ||
-      (pending += frame.byteLength) > 16 * 1024 * 1024
-    ) {
+    if (!(frame instanceof ArrayBuffer) || (pending += frame.byteLength) > 16 * 1024 * 1024) {
       close(1008);
       return;
     }
     chain = chain
       .then(() => receive(frame))
-      .catch(() => close(1008))
+      .catch(() => close(mode ? 1011 : 1008))
       .finally(() => {
         pending -= frame.byteLength;
       });

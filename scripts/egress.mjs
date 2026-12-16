@@ -22,7 +22,7 @@ const websocket = new WebSocketServer({
 let active = 0;
 server.on('upgrade', (req, client, head) => {
   const auth = Buffer.from(req.headers.authorization || '');
-  const host = /^\/connect\/([a-z.]+)$/.exec(req.url)?.[1];
+  const host = /^\/connect\/([a-z0-9.-]+)$/.exec(req.url)?.[1];
   const deny = (status) =>
     client.end(
       'HTTP/1.1 ' +

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Miniflare } from 'miniflare';
@@ -27,14 +27,6 @@ test(
       compatibilityDate: '2026-05-01',
       kvNamespaces: ['KV'],
       bindings: { UUID: uuid },
-      serviceBindings: {
-        ASSETS: async (req) =>
-          new Response(
-            await readFile(
-              path.join(tmp, path.basename(new URL(req.url).pathname)),
-            ),
-          ),
-      },
     });
     t.after(() => mf.dispose());
     const host = 'test.example';
@@ -52,6 +44,23 @@ test(
       '192.0.2.1:8443#香港-优化\n[2001:db8::1]#日本-优化2-GPT\n',
     );
     const sub = '/sub?token=' + MD5MD5(host + uuid);
+    await t.test('Clash ignores measured groups from a different address list', async () => {
+      const add = await kv.get('ADD.txt');
+      const byService = { github: ['192.0.2.1'], telegram: ['192.0.2.1'], streaming: ['192.0.2.1'] };
+      await kv.put('ADD.services.json', JSON.stringify({
+        sha256: createHash('sha256').update(add).digest('hex'), byService,
+      }));
+      const yaml = () => get(sub + '&clash').then(response => response.text());
+      const measured = await yaml();
+      assert.match(measured, /"name":"GitHub","type":"select","proxies":\["香港-优化","节点选择"\]/);
+      const previous = JSON.parse(await kv.get('ADD.services.json'));
+      await kv.put('ADD.services.json', JSON.stringify({ sha256: 'pending', byService: {}, previous }));
+      assert.equal(await yaml(), measured);
+      await kv.put('ADD.txt', add + '192.0.2.2#新加坡-优化\n');
+      assert.match(await yaml(), /"name":"GitHub","type":"select","proxies":\["节点选择"\]/);
+      await kv.put('ADD.txt', add);
+      await kv.delete('ADD.services.json');
+    });
     await t.test('Clash, sing-box, base64 and authentication', async () => {
       assert.equal((await get('/sub?token=bad')).status, 403);
       const clash = await (
@@ -70,7 +79,7 @@ test(
         ],
       );
       assert.match(clash, /"name":"自动选择","type":"url-test"/);
-      assert.match(clash, /DOMAIN-SUFFIX,openai.com,ChatGPT/);
+      assert.doesNotMatch(clash, /ChatGPT|DOMAIN-SUFFIX,openai\.com,/);
       await kv.delete('ADD.txt');
       const fallback = await (await get(sub + '&clash')).text();
       assert.match(
@@ -91,59 +100,15 @@ test(
         .split('\n');
       assert.equal(new URL(links[1]).hostname, '[2001:db8::1]');
     });
-    await t.test(
-      'Admin login, KV edits, origin checks and logout',
-      async () => {
-        assert.equal((await get('/admin/config.json')).status, 403);
-        assert.match(await (await get('/' + uuid)).text(), /节点管理/);
-        const login = await get('/login', {
-          method: 'POST',
-          headers: { Origin: base },
-          body: new URLSearchParams({ password: uuid }),
-          redirect: 'manual',
-        });
-        assert.equal(login.status, 303);
-        const Cookie = login.headers.get('Set-Cookie').split(';')[0];
-        assert.match(
-          await (await get('/admin', { headers: { Cookie } })).text(),
-          /优选节点/,
-        );
-        const write = (key, body, origin) =>
-          get('/admin/' + key, {
-            method: 'POST',
-            headers: { Cookie, Origin: origin },
-            body,
-          });
-        assert.equal(
-          (
-            await write(
-              'ADD.txt',
-              '192.0.2.2#test',
-              'https://elsewhere.example',
-            )
-          ).status,
-          403,
-        );
-        assert.equal((await write('config.json', '[]', base)).status, 400);
-        assert.equal(
-          (await write('ADD.txt', '192.0.2.2#test', base)).status,
-          200,
-        );
-        assert.equal(await kv.get('ADD.txt'), '192.0.2.2#test');
-        assert.deepEqual(
-          await (
-            await get('/admin/config.json', { headers: { Cookie } })
-          ).json(),
-          cfg,
-        );
-        assert.match(
-          (
-            await get('/logout', { headers: { Cookie }, redirect: 'manual' })
-          ).headers.get('Set-Cookie'),
-          /Max-Age=0/,
-        );
-      },
-    );
+    await t.test('Removed admin endpoints cannot read or change KV', async () => {
+      const originalAdd = await kv.get('ADD.txt');
+      for (const route of ['/login', '/logout', '/admin', '/admin/config.json', '/admin/ADD.txt', '/' + uuid]) {
+        assert.equal((await get(route)).status, 404, route);
+        assert.equal((await get(route, { method: 'POST', body: 'replaced' })).status, 404, route);
+      }
+      assert.equal(await kv.get('ADD.txt'), originalAdd);
+      assert.deepEqual(JSON.parse(await kv.get('config.json')), cfg);
+    });
     await t.test(
       'VLESS over a real WebSocket and TCP echo socket',
       async () => {

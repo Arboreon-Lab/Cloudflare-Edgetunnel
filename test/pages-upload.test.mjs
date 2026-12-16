@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { buildAssetManifest, publishPages } from '../lib/pages-upload.mjs';
+import { buildAssetManifest, pagesPublishError, publishPages } from '../lib/pages-upload.mjs';
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'pages-upload-test-'));
@@ -68,4 +68,27 @@ test('Asset failure leaves the deployment unpublished', async t => {
     upload: async () => {throw Error('asset unavailable');},
     publish: async () => assert.fail('unexpected deployment'),
   }), /asset unavailable/);
+});
+
+test('Pages enforcement has clear user guidance and preserves provider details', () => {
+  const raw = 'APIError [8000119] Your Pages project has been blocked. 400 Bad Request';
+  const blocked = pagesPublishError(raw);
+  assert.ok(blocked.message.includes(raw));
+  assert.match(blocked.userMessage, /abusereply@cloudflare\.com/);
+  assert.equal(pagesPublishError('403 API token denied').userMessage, undefined);
+});
+
+test('Worker-only Pages builds publish the bundle with an empty static manifest', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'pages-upload-worker-only-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(path.join(directory, '_worker.js'), 'export default { fetch() { return new Response("ok"); } };');
+  await publishPages({ directory, projectName: 'worker-only' }, {
+    getUploadToken: async () => assert.fail('No assets means no upload credential request'),
+    upload: async () => assert.fail('Worker-only build must not attempt asset upload'),
+    publish: async ({ manifest, workerBundle }) => {
+      assert.deepEqual(Object.keys(manifest), []);
+      assert.match((await readFile(workerBundle)).toString(), /application\/javascript\+module/);
+      return { id: 'worker-only' };
+    },
+  });
 });
