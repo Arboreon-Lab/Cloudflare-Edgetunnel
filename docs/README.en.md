@@ -21,12 +21,12 @@ Cloudflare-Edgetunnel builds and deploys an independently maintained VLESS-over-
 
 ## Live Demo (v2.0.0)
 
-Follow the five steps from authentication to subscription import. Watch how service filters narrow the results and how to inspect an exit IP. The demo uses simulated data.
+Follow all five steps from authentication to subscription import, including balanced node selection and exit IP checks. The measurements come from a live deployment. The domain, UUID, and subscription token are examples. The latency colors are specific to this demo.
 
 <p align="center">
-  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
+  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp?v=5ffe6933" width="840" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
   <br>
-  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4">Watch the full demo with sound · MP4 · 33 s</a>
+  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4?v=9b40e17d">Watch the full demo with sound · MP4 · 15 s</a>
 </p>
 
 > Want to preview the UI without touching Cloudflare? Start the app and visit `http://localhost:3000/?demo=1`.

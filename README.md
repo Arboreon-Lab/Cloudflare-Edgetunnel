@@ -21,12 +21,12 @@
 
 ## 界面演示（v2.0.0）
 
-从认证、配置到部署，再按服务筛选节点、查看出口 IP，最后导入订阅。演示使用模拟数据。
+从认证、配置和部署，到使用「综合优先」筛选节点、查看出口 IP 和导入订阅。测速数据来自实际部署，域名、UUID 和订阅令牌均为示例值。延迟配色仅用于演示。
 
 <p align="center">
-  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp" width="840" alt="Cloudflare-Edgetunnel v2.0.0 部署与优选演示">
+  <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp?v=5ffe6933" width="840" alt="Cloudflare-Edgetunnel v2.0.0 部署与优选演示">
   <br>
-  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4">观看有声演示 · MP4 · 33 秒</a>
+  <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4?v=9b40e17d">观看有声演示 · MP4 · 15 秒</a>
 </p>
 
 > 想先零风险体验界面流程？启动后直接访问 `http://localhost:3000/?demo=1`（演示模式不会创建任何 Cloudflare 资源）。
