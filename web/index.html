@@ -10,6 +10,7 @@
 
 <header class="shell" data-od-id="app-shell">
   <div class="wordmark" data-od-id="wordmark">Edgetunnel<span class="wm-sep">·</span><span class="wm-zh">Cloudflare</span></div>
+  <button type="button" class="text-link hidden" id="disconnect">断开连接</button>
 </header>
 
 <nav class="step-rail" id="stepRail" data-od-id="step-rail" aria-label="部署步骤"></nav>
@@ -25,39 +26,47 @@
       <span id="errorText"></span>
     </div>
 
-    <div class="field" data-od-id="token-field">
-      <div class="field-line">
-        <label class="field-label" for="tokenInput">Cloudflare API Token</label>
-        <a class="text-link" id="tokenLink" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">创建 Token <span aria-hidden="true">↗</span></a>
-      </div>
-      <div class="token-wrap">
-        <input id="tokenInput" data-od-id="token-input" type="password" placeholder="粘贴 API Token" aria-describedby="errorText" autocomplete="off" spellcheck="false">
-        <button type="button" class="token-toggle" id="tokenToggle" data-od-id="token-toggle" aria-label="显示 Token">
-          <svg id="eyeOn" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M1.5 8.5S4 4.2 8.5 4.2 15.5 8.5 15.5 8.5 13 12.8 8.5 12.8 1.5 8.5 1.5 8.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path><circle cx="8.5" cy="8.5" r="2.2" stroke="currentColor" stroke-width="1.4"></circle></svg>
-          <svg id="eyeOff" class="hidden" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path><path d="M6.8 4.6A7.6 7.6 0 0 1 8.5 4.2c4.5 0 7 4.3 7 4.3a13.6 13.6 0 0 1-2.3 2.6M4.4 5.7A12.9 12.9 0 0 0 1.5 8.5S4 12.8 8.5 12.8c.7 0 1.4-.1 2-.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-        </button>
-      </div>
+    <div class="actions connect-actions">
+      <button type="button" class="btn btn-primary" id="connectBtn">连接 Cloudflare</button>
+      <button type="button" class="btn btn-secondary hidden" id="cancelAuth">取消</button>
+      <button type="button" class="disclosure" id="manualToggle" aria-expanded="false" aria-controls="manualAuth">手动输入 Token</button>
     </div>
+    <p class="field-help hidden" id="authHint" role="status"></p>
+    <div class="hidden" id="manualAuth">
+      <div class="field" data-od-id="token-field">
+        <div class="field-line">
+          <label class="field-label" for="tokenInput">Cloudflare API Token</label>
+          <a class="text-link" id="tokenLink" href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">创建 Token <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="token-wrap">
+          <input id="tokenInput" data-od-id="token-input" type="password" placeholder="粘贴 API Token" aria-describedby="errorText" autocomplete="off" spellcheck="false">
+          <button type="button" class="token-toggle" id="tokenToggle" data-od-id="token-toggle" aria-label="显示 Token">
+            <svg id="eyeOn" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M1.5 8.5S4 4.2 8.5 4.2 15.5 8.5 15.5 8.5 13 12.8 8.5 12.8 1.5 8.5 1.5 8.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path><circle cx="8.5" cy="8.5" r="2.2" stroke="currentColor" stroke-width="1.4"></circle></svg>
+            <svg id="eyeOff" class="hidden" width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path><path d="M6.8 4.6A7.6 7.6 0 0 1 8.5 4.2c4.5 0 7 4.3 7 4.3a13.6 13.6 0 0 1-2.3 2.6M4.4 5.7A12.9 12.9 0 0 0 1.5 8.5S4 12.8 8.5 12.8c.7 0 1.4-.1 2-.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </button>
+        </div>
+      </div>
 
-    <div class="actions" data-od-id="auth-actions">
-      <button class="btn btn-primary" id="verifyBtn" data-od-id="verify-btn" disabled>验证并继续</button>
-      <button class="disclosure" id="permissionsToggle" type="button" aria-expanded="false" aria-controls="permissions">所需权限</button>
-    </div>
+      <div class="actions" data-od-id="auth-actions">
+        <button class="btn btn-primary" id="verifyBtn" data-od-id="verify-btn" disabled>验证并继续</button>
+        <button class="disclosure" id="permissionsToggle" type="button" aria-expanded="false" aria-controls="permissions">所需权限</button>
+      </div>
 
-    <div id="permissions" class="hidden">
-      <p class="field-help">创建自定义 Token 时，选择以下 5 项权限。</p>
-      <ul class="perm-chips" data-od-id="perm-chips">
-        <li><code>Zone : Zone : Read</code></li>
-        <li><code>Zone : DNS : Edit</code></li>
-        <li><code>Account : Workers Scripts : Edit</code></li>
-        <li><code>Account : Workers KV Storage : Edit</code></li>
-        <li><code>Account : Cloudflare Pages : Edit</code></li>
-      </ul>
+      <div id="permissions" class="hidden">
+        <p class="field-help">创建自定义 Token 时，选择以下 4 项权限。</p>
+        <ul class="perm-chips" data-od-id="perm-chips">
+          <li><code>Zone : Zone : Read</code></li>
+          <li><code>Zone : DNS : Edit</code></li>
+          <li><code>Account : Workers KV Storage : Edit</code></li>
+          <li><code>Account : Cloudflare Pages : Edit</code></li>
+        </ul>
+      </div>
+
     </div>
 
     <div class="panel hidden" id="permsPanel" data-od-id="perms-panel">
       <div class="panel-head">
-        <h2>权限检查</h2>
+        <h2>访问检查</h2>
         <span class="summary" id="permsSummary"></span>
       </div>
       <div class="perm-grid" id="permGrid"></div>
@@ -71,6 +80,20 @@
   <section class="screen hidden" id="screen2" data-od-id="screen-config">
     <h1 data-od-id="config-heading">配置节点地址</h1>
 
+    <div class="connected-account">
+      <span id="accountLabel"></span>
+      <button type="button" class="text-link hidden" id="temporaryToggle">临时令牌</button>
+    </div>
+    <dialog id="temporaryDialog" aria-labelledby="temporaryHeading">
+      <h2 id="temporaryHeading">生成临时部署令牌</h2>
+      <p id="temporaryScope"></p>
+      <p>允许编辑账号下的 Pages、Workers KV，读取所选域名并编辑 DNS。令牌只在本次向导中使用，2 小时后失效。</p>
+      <div class="actions">
+        <button class="btn btn-secondary" id="temporaryCancel" type="button">取消</button>
+        <button class="btn btn-primary" id="temporaryConfirm" type="button">确认生成</button>
+      </div>
+    </dialog>
+    <p class="field-help hidden" id="temporaryStatus" role="status"></p>
     <div class="field" id="zoneField" data-od-id="zone-field">
       <label class="field-label" for="zoneInput">域名</label>
       <div class="select-wrap">

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { countClashNodes, findExistingNode, readExistingSubscription } from '../lib/existing-node.mjs';
+import { countClashNodes, findExistingNode, readDeployedSubscription, readExistingSubscription } from '../lib/existing-node.mjs';
+import { renderClash } from '../runtime/clash.mjs';
 import { MD5MD5 } from '../lib/md5.mjs';
 
 const hostname = 'probe.example.test';
@@ -68,4 +69,47 @@ test('subscription check requires HTTPS success and counts nodes separately from
   assert.equal(countClashNodes('proxies:\n# comment\n- name: x\nrules:\n- MATCH,x'), 1);
   await assert.rejects(readExistingSubscription(hostname, uuid, async () => new Response('forbidden', { status: 403 })), /HTTP 403/);
   await assert.rejects(readExistingSubscription(hostname, uuid, async () => new Response('<html>blocked</html>')), /Clash 节点/);
+});
+
+test('only top-level proxy mappings count, even when a legacy profile contains nested lists', () => {
+  assert.equal(countClashNodes('proxies:\n - no-node\n - name: one\n   tags:\n    - nested\n - {}\n'), 1);
+  assert.equal(countClashNodes('proxies: [{name: first}, {name: second}]'), 2);
+  assert.throws(() => countClashNodes('proxies:\n  - name: [bad\n'), /YAML/);
+});
+
+test('new deployments require a usable subscription for the requested hostname and UUID', async () => {
+  const profile = renderClash([{ name: 'one', server: '192.0.2.1', port: 443 }], uuid, hostname);
+  const probe = body => readDeployedSubscription(hostname, uuid, undefined, async () => new Response(body));
+  assert.equal(await probe(profile), 1);
+  for (const invalid of ['proxies:\n - name: x', profile.replace(uuid, 'old'),
+    profile.replace(hostname, 'old.example.test'), profile.replace('"port":443', '"port":0'),
+    profile.replace('"tls":true', '"tls":false'), profile.replace('rules:\n', 'rules: [\n')]) {
+    await assert.rejects(probe(invalid), /Clash 节点|YAML/);
+  }
+});
+
+test('a deployment recheck only reads an active domain with the same live identity', async () => {
+  let probes = 0;
+  const recheck = (status, expectedUuid = uuid) => findExistingNode(args, mock({}, {
+    expectedUuid,
+    domains: async () => [{ name: 'other.example.test', status: 'active' }, { name: hostname, status }],
+    readSubscription: async () => assert.fail('Must not fall back to legacy validation'),
+    readDeployed: async (host, id) => {
+      assert.deepEqual([host, id], [hostname, uuid]);
+      return ++probes;
+    },
+  }));
+  await assert.rejects(recheck('pending'), /尚未生效/);
+  await assert.rejects(recheck('blocked'), /域名验证失败/);
+  await assert.rejects(recheck('active', 'changed'), /UUID/);
+  assert.equal(probes, 0);
+  assert.equal((await recheck('active')).result.nodeCount, 1);
+});
+
+test('cancelling readiness interrupts the HTTPS subscription request', async () => {
+  const ctl = new AbortController();
+  const pending = readDeployedSubscription(hostname, uuid, ctl.signal, async (_, { signal }) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  ctl.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
 });

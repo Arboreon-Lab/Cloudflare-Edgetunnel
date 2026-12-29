@@ -22,7 +22,7 @@ test('a failed list update and retry preserve the active service groups', async 
     return Response.json({ success: true });
   });
   const save = ip => saveOptimizedAddresses('test', 'acct', 'ns', ip + '#new\n', undefined, [
-    { ip, services: { openai: { stable: true }, twitter: { stable: false } } },
+    { ip, services: { openai: { stable: true }, twitter: { stable: true } } },
   ]);
   await assert.rejects(save('192.0.2.2'), /403/);
   assert.equal(values.get('ADD.txt'), active);

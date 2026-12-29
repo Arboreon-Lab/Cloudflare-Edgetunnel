@@ -82,7 +82,6 @@ export async function subscription(request, env, url) {
       const sha256 = await digest('SHA-256', add);
       const matched = [snapshot, snapshot.previous].find(item => item?.sha256 === sha256);
       availability = matched?.byService;
-      if (availability && !matched.xHomepage) availability = { ...availability, twitter: [] };
     }
     body = renderClash(nodes, env.UUID, host, availability);
   } else if (flags.has('sb') || (!flags.has('b64') && /sing-box/i.test(ua))) {

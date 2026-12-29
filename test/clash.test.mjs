@@ -21,7 +21,6 @@ test('Clash groups use measured tags, safe name collisions and specific rules be
   assert.deepEqual(Object.keys(byName), [
     '节点选择',
     '自动选择',
-    'X',
     'Google',
     'Telegram',
     'GitHub',
@@ -30,12 +29,11 @@ test('Clash groups use measured tags, safe name collisions and specific rules be
   assert.ok(!rules.some(rule => rule.endsWith(',ChatGPT')));
   assert.equal(byName['节点选择'].proxies[0], '自动选择');
   assert.equal(byName['自动选择'].type, 'url-test');
-  assert.deepEqual(byName.X.proxies, ['节点选择']);
+  assert.ok(!rules.some(r => r.endsWith(',X')));
   assert.ok(byName.Google.proxies.includes('新加坡-优化2-Gemini-GPT'));
   for (const rule of [
     'DOMAIN,ai.google.dev,Google', 'DOMAIN-SUFFIX,google.com,Google',
-    'DOMAIN-SUFFIX,youtube.com,Google', 'DOMAIN-SUFFIX,x.com,X',
-    'DOMAIN-SUFFIX,twimg.com,X', 'DOMAIN-SUFFIX,t.co,X',
+    'DOMAIN-SUFFIX,youtube.com,Google',
     'DOMAIN-SUFFIX,githubusercontent.com,GitHub', 'DOMAIN-SUFFIX,nflxvideo.net,流媒体',
     'DOMAIN-SUFFIX,t.me,Telegram', 'IP-CIDR,149.154.160.0/20,Telegram,no-resolve',
   ]) assert.ok(rules.includes(rule), rule);
@@ -54,7 +52,7 @@ test('Measured nodes are offered first only in groups they passed', () => {
 
 test('Old ADD entries without tags preserve selectable service routes', () => {
   const { groups } = clashRouting([{ name: '原有节点' }]);
-  assert.deepEqual(groups.find((g) => g.name === 'X').proxies, [
+  assert.deepEqual(groups.find((g) => g.name === 'Telegram').proxies, [
     '节点选择',
   ]);
   assert.ok(
@@ -62,8 +60,8 @@ test('Old ADD entries without tags preserve selectable service routes', () => {
   );
 });
 
-test('X lists only its measured candidates in X-specific order', () => {
+test('legacy snapshots cannot restore X', () => {
   const nodes = parseAddresses('192.0.2.1#one\n192.0.2.2#two\n192.0.2.3#three');
   const { groups } = clashRouting(nodes, { twitter: ['192.0.2.3', '192.0.2.1'] });
-  assert.deepEqual(groups.find(g => g.name === 'X').proxies, ['three', 'one', '节点选择']);
+  assert.equal(groups.some(g => g.name === 'X'), false);
 });

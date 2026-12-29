@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { connectCf } from '../lib/cf-oauth.mjs';
 import { deploy } from '../lib/deploy.mjs';
 import { FILTER_RULES } from '../lib/filter-rules.mjs';
 import { optimize } from '../lib/optimize.mjs';
@@ -10,11 +11,11 @@ const args = Object.fromEntries(process.argv.slice(2).map(arg => {
 }));
 
 try {
-  const token = process.env.CF_API_TOKEN;
-  if (!token) throw Error('缺少 CF_API_TOKEN 环境变量');
   if (!args.zone) throw Error('缺少 --zone 参数');
   const rule = typeof args.rule === 'string' ? args.rule : 'latency';
   if (args.optimize && !Object.hasOwn(FILTER_RULES, rule)) throw Error('未知筛选规则 --rule=' + rule);
+  const token = process.env.CF_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN || await connectCf();
+  if (!token) throw Error('请先运行 cf auth login，或通过环境变量提供 API Token。');
   const { result, uuid } = await deploy({
     token, zoneName: args.zone, subdomain: args.subdomain || 'cloudflare-edgetunnel', uuid: args.uuid,
     onProgress: event => console.log(event.status === 'ok' ? '✓' : '→', event.message),
@@ -26,6 +27,7 @@ try {
     console.log('优选 IP 测速：' + FILTER_RULES[rule].label);
     const top = await optimize({ token, host, accountId, kvId, uuid, rule }, event => {
       if (event.type === 'stage') console.log(`第 ${event.index}/${event.total} 阶段 · ${event.label}（${event.count} 个）`);
+      if (event.type === 'sync') console.log(event.message);
       if (event.type === 'filter') console.log(`实测 ${event.tested} 个，符合 ${event.passed} 个`);
       if (event.type === 'exits') {
         const labels = { consistent: 'IP 一致', changed: 'IP 变化', insufficient: '样本不足' };
