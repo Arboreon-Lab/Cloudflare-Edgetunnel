@@ -9,6 +9,7 @@ export default {
       return new Response('Node is not configured', { status: 503 });
     }
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      if (env.SUBSCRIPTION_ONLY === '1') return new Response('Not found', { status: 404 });
       return serveTunnel(request, uuid, connect, env);
     }
     const url = new URL(request.url);

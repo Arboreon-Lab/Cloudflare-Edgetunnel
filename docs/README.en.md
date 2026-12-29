@@ -1,27 +1,18 @@
-# Cloudflare-Edgetunnel — Local Web Deployment & IP Optimization Wizard
+# Cloudflare-Edgetunnel
 
-<p align="center">
-  <strong>Self-contained VLESS over WebSocket runtime · Official Cloudflare CLI <code>cf 1.0.0</code> · 320-IP 4D Optimization</strong>
-</p>
+[简体中文](../README.md) · **English** · [Contributing](../CONTRIBUTING.md) · [Code of Conduct](../CODE_OF_CONDUCT.md) · [Security](../SECURITY.md) · [MIT License](../LICENSE) · [Notice](../NOTICE.md)
 
-<p align="center">
-  <a href="release-notes-v2.0.0.md"><img src="https://img.shields.io/badge/release-v2.0.0-2563eb?style=flat-square" alt="Release v2.0.0"></a>
-  <img src="https://img.shields.io/badge/Cloudflare%20CLI-cf%201.0.0-f38020?style=flat-square" alt="Cloudflare CLI cf 1.0.0">
-  <img src="https://img.shields.io/badge/node-22.23%2B%20%7C%2024.22%2B%20%7C%2026.12%2B-339933?style=flat-square" alt="Node.js">
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-111827?style=flat-square" alt="MIT License"></a>
-</p>
+```sh
+npx --yes @arboreon-lab/edgetunnel@latest
+```
 
-<p align="center">
-  <a href="../README.md">简体中文</a> · <strong>English</strong> · <a href="release-notes-v2.0.0.md">v2.0.0 Release Notes</a>
-</p>
+Launch the local web deployment and IP optimization wizard with one command. The published npm package is `@arboreon-lab/edgetunnel@2.1.0` (`latest=2.1.0`). No Git, repository clone, global install, or separate `cf` installation is required.
 
-Cloudflare-Edgetunnel builds and deploys an independently maintained VLESS-over-WebSocket node and subscription generator on Cloudflare Pages and KV. Everything is bundled directly from this repository—no upstream worker downloads, no redundant admin panel, and no external subscription converters.
+Requires Node.js `22.23+`, `24.22+`, or `26.12+` (see [package.json](../package.json), `24.22+` recommended) and npm. Cold-start browser launch has been verified on macOS with Node `24.24.0` and npm `11.17.0`. The first run downloads dependencies. `--yes` accepts only npm's install prompt, while you still approve Cloudflare authorization yourself. Keep the terminal open and press `Ctrl+C` to stop the server.
 
-> Open-source tooling; Cloudflare resource limits and platform rules apply, and you need your own domain.
+## Demo Video (v2.0.0)
 
-## Live Demo (v2.0.0)
-
-Follow all five steps from authentication to subscription import, including balanced node selection and exit IP checks. The measurements come from a live deployment. The domain, UUID, and subscription token are examples. The latency colors are specific to this demo.
+This recording is from v2.0.0, and the current interface reflects 2.1.0. Measurements come from a live deployment, while the domain, UUID, and subscription token are example values. Latency colors apply only to this demo.
 
 <p align="center">
   <img src="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.webp?v=5ffe6933" width="840" alt="Cloudflare-Edgetunnel v2.0.0 Demo">
@@ -29,124 +20,110 @@ Follow all five steps from authentication to subscription import, including bala
   <a href="https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel/releases/download/v2.0.0/demo-v2.0.0.mp4?v=9b40e17d">Watch the full demo with sound · MP4 · 15 s</a>
 </p>
 
-> Want to preview the UI without touching Cloudflare? Start the app and visit `http://localhost:3000/?demo=1`.
+## Workflow
 
----
+The wizard runs in five steps covering authentication, domain and UUID setup, deployment or node reuse, manual IP optimization, and subscription import.
 
-## What Changed in v2.0.0 (vs. v1.0.0)
+### Auto-Launch and First-Time Authorization
 
-`v2.0.0` is an architectural rewrite focused on independence, performance, and real-world reliability:
+The local server listens only on loopback, trying `http://127.0.0.1:3000/` first and picking a free port if needed before opening your default browser. If the browser does not open, copy the URL printed in the terminal. Starting the wizard does not deploy resources or modify DNS.
 
-| Area | v1.0.0 | v2.0.0 (Rewritten) |
-|---|---|---|
-| **Cloudflare CLI** | Depended on `wrangler 4.x` | Migrated to the latest official Cloudflare CLI **`cf 1.0.0`**; Wrangler removed completely with built-in content-hash asset upload, manifest generation, and Worker bundle direct upload |
-| **Upstream & Core** | Fetched upstream `_worker.js` with legacy admin dashboard | **100% independent codebase** (detached from fork), legacy admin UI removed; backend source reduced by **23.7%**, Worker bundle size reduced by **42.8%**, repeated YAML export up to **165× faster** |
-| **IP Optimization** | Single-dimension TLS handshake latency | **4-dimension Balanced ranking** (**Reachability → Stability → Download Speed → Latency**); scans all 320 candidate IPs with 4-round probing, max consecutive failure & under-load latency tracking, automatic 429/handshake retry, threshold guard, and **macOS physical NIC binding** so existing tunnels never skew results |
-| **Routing Groups** | Single proxy group | Built-in **Google (incl. Gemini & YouTube), X (4-round homepage check), Telegram, GitHub, and Streaming** groups plus Auto/Manual selectors, region-aware naming, and multi-region coverage |
-| **Import & Reuse** | Subscription URL only; re-optimization required re-deploy | Import via **Subscription URL, QR Code, or YAML file**; new **"Use Existing Node"** entry in Step 3 for re-optimization without redeploying; **zero background cron jobs or client hooks** |
-| **Test Coverage** | No automated test suite | **54 automated tests** covering local `workerd` runtime, VLESS protocol, subscription generation, Mihomo validation, and responsive UI flows |
+In Step 1, choose **连接 Cloudflare** to authorize via your [local `cf` OAuth profile](https://developers.cloudflare.com/cf/get-started/). An existing local login proceeds directly to domain selection.
 
----
+### Account Permissions and Tokens
 
-## Key Capabilities
+To provide a token manually, expand **手动输入 Token** in Step 1. When creating a [scoped API token](https://dash.cloudflare.com/profile/api-tokens), grant account-level Pages Edit and Workers KV Storage Edit plus zone-level Zone Read and DNS Edit for the target domain. The initial check verifies read visibility only, and write permissions are verified during deployment.
 
-### 1. Five-Step Local Web Wizard
-`Authenticate → Configure Domain & UUID → Deploy / Use Existing Node → Optimize IPs → Import Subscription`
-- Automatically provisions or reuses KV namespaces, Pages projects, custom domains, and DNS records.
-- Step 3 includes **"Use Existing Node"** so you can inspect and re-optimize an already deployed node without triggering a new Pages release.
-- Step 5 supports **Subscription URL** (for FlClash / Mihomo auto-refresh), **QR Code** (scan or save PNG), and **YAML snapshot download**.
+Eligible [token administrators](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/) with sufficient scope may explicitly request a two-hour session token in Step 2 for this wizard session. Standard login does not create a token. Disconnecting clears the local session and attempts to revoke that temporary token without signing out of `cf`. Closing the browser tab alone does not immediately revoke the token.
 
-### 2. Real-World 4D IP Optimization
-Step 4 groups rules into **Performance** (`latency`, `speed`, `balanced`) and **Service** (`google`, `gemini`, `twitter`/X):
-- **Balanced Mode** scans all 320 candidate IPs, retries initial TLS handshake failures at lower concurrency, probes all five services (**Google, X, Telegram, GitHub, Streaming**) across 4 consecutive rounds, measures download throughput via [OVHcloud Roubaix](https://proof.ovh.net/) while simultaneously probing under-load latency, and automatically backs off on HTTP 429 rate limits.
-- **Strict Ordering**: `Reachable Services → Stability (longest consecutive failure streak → pass rate → under-load latency delta) → Download Mbps → Idle Median Latency`.
-- **Safe Write Guard**: Only updates KV once every target service meets the minimum 5-distinct-IP 4-round + download threshold; otherwise preserves the existing subscription untouched.
-- **Exit diagnostics** — Step 4 can check the current subscription without updating KV. Balanced mode also checks each entry with a valid download result. Three fresh connections through the node to [IPQuery](https://ipquery.io/docs) compare exit addresses and report estimated location, ASN, operator and network type. Results apply to this destination. They do not affect ranking or publication. Missing samples are reported separately, and raw exit addresses stay in memory.
-- **Zero Background Intrusion**: On macOS, probes bind directly to your active physical Wi-Fi/Ethernet IPv4 interface without changing system proxy settings. No cron jobs or client hooks are installed—simply refresh in FlClash / Mihomo after manual optimization.
+### Domain Selection and Deployment
 
----
+You need an Active domain hosted on Cloudflare (see the [Cloudflare full setup guide](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/)). Select the domain and confirm the subdomain label and UUID in Step 2.
 
-## Prerequisites
+The wizard creates or reuses `edt-pages-<label>` and `edt-kv-<label>` and configures the custom domain and DNS records. Redeploying on the same subdomain reuses the existing UUID and keeps the subscription URL unchanged. Using a different subdomain label maps to separate Pages and KV resources, so verify resource ownership before reusing a label across root domains.
 
-1. **Node.js**: `22.23+`, `24.22+`, or `26.12+` (required by `cf 1.0.0`, see [package.json](../package.json)).
-2. **Active Cloudflare Domain**: A domain hosted on Cloudflare with an Active zone.
-3. **Scoped Cloudflare API Token**:
-   - **Account permissions**: `Workers Scripts → Edit`, `Workers KV Storage → Edit`, `Cloudflare Pages → Edit`
-   - **Zone permissions** (scoped to your domain): `Zone → Read`, `DNS → Edit`
-   - Create it either via the official CLI (`cf auth login` → `cf accounts tokens create`) or in the [Cloudflare Dashboard](https://dash.cloudflare.com/profile/api-tokens).
+After publishing, the wizard waits up to seven minutes for the custom domain to go live and the HTTPS subscription to match the deployment. On timeout, select **Recheck** (重新检测) to inspect live status without redeploying.
 
----
+### Reusing an Existing Node
 
-## Quickstart
+If a deployment is already live, you only want to re-optimize IPs, or Pages returns error `8000119`, select **Use Existing Node** in Step 3. The wizard verifies the live custom domain and subscription and moves directly to optimization and import without re-uploading Pages.
 
-### Option 1: Local Web Wizard (Recommended)
+### Manual IP Optimization
 
-```bash
-git clone https://github.com/Arboreon-Lab/Cloudflare-Edgetunnel.git
-cd Cloudflare-Edgetunnel
-npm ci
-npm start
-```
+No background cron jobs or client hooks are installed. Run optimization manually in Step 4 and refresh in FlClash or Mihomo (manually or via client auto-refresh). On macOS, manual probes bind directly to the active physical Wi-Fi or wired Ethernet IPv4 interface to reduce interference from local proxies or TUN setups.
 
-Open `http://localhost:3000` (or `http://localhost:3000/?demo=1` for a zero-risk walkthrough).
+Rules cover performance ranking (`latency` default, `speed`, `balanced`) and service filtering (`google`, including Gemini web check). The CLI also retains standalone `gemini`. Single-service rules require at least 5 distinct IPs passing 4 consecutive rounds before writing.
 
-### Option 2: Headless CLI Deployment
+`balanced` scans all 320 candidate Cloudflare IPs, retries initial TLS handshake failures at lower concurrency, and probes four services for 4 consecutive rounds each. Candidates passing 4 rounds for any service run download throughput and under-load latency probes via [OVHcloud Roubaix](https://proof.ovh.net/). On `HTTP 429`, a countdown appears before resuming downloads one at a time. You can stop during the wait, and persistent throttling keeps the previous subscription intact. Results are ranked strictly by reachable service count, stability (longest consecutive failure streak, pass rate, under-load latency delta), download speed, and idle median latency. KV (`ADD.txt` and `ADD.services.json`) is updated only when all four services each reach at least 5 distinct qualifying IPs, preserving multi-region representatives named `地区-优化[序号][-Gemini]` (such as `香港-优化2-Gemini`).
 
-```bash
-CF_API_TOKEN=your-token node scripts/deploy-cli.mjs \
+After writing, the wizard checks live sync for up to two minutes (including all four service groups in balanced mode). Select **Recheck** (重新检测) to re-read without re-running tests or writing KV. Legacy profiles without service groups are verified by IP set.
+
+### Three Import Methods
+
+Step 5 provides three import options, with Clash/Mihomo, sing-box, and base64 VLESS profiles generated locally by the node.
+
+- **Subscription URL** for FlClash or Mihomo refresh.
+- **QR Code** to scan or save as PNG.
+- **YAML Snapshot** to download a point-in-time file after re-checking online sync. If an older deployment still returns a retired X group via URL or QR code, downloading YAML from the current wizard removes retired groups and their rules. Download a fresh copy after updates.
+
+## Routing Groups and Probing Boundaries
+
+Subscriptions include **4 service groups** (**Google** including Gemini and YouTube, **Telegram**, **GitHub**, and **Streaming**) plus **2 general groups** (**Auto** and **Manual**).
+
+Probing and exit checks have explicit boundaries, and entry TLS reachability does not confirm reachability to every target site.
+
+- **Google** checks basic connectivity plus the Gemini web entry.
+- **Telegram** checks the web entry.
+- **GitHub** checks a public repository HTTPS Git endpoint.
+- **Streaming** checks the Netflix public entry, while account status and catalog region still require client verification.
+- **Exit Diagnostics** runs read-only against deduplicated entries in the current subscription in Step 4, and also runs after download tests in balanced mode (even if a service falls below the write threshold). Three fresh connections per entry to [IPQuery](https://ipquery.io/docs) report estimated location, ASN, operator, and network type. Three identical valid results report a consistent IP, multiple addresses report varying IPs, and other cases report insufficient samples. Unknown types display as unknown. Raw exit addresses stay in memory only, sampling stops on rate limits, and results do not affect ranking, thresholds, KV, or subscriptions. Different destinations may route differently, so exit data applies to this test endpoint only.
+
+## Subscription-Only Mode and Policy Limits
+
+For subscription-only verification, set `EDGETUNNEL_SUBSCRIPTION_ONLY_HOST` to an isolated full hostname for the wizard or CLI. This mode restricts the deployment target and disables WebSocket forwarding so you can verify Pages, KV, DNS, TLS latency ranking, and client imports.
+
+Cloudflare restricts Workers outbound TCP connections to Cloudflare IP ranges (see [Workers TCP Sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/#considerations)), and Section 2.2.1 of the Self-Serve Subscription Agreement places restrictions on proxy services (see [Cloudflare Terms](https://www.cloudflare.com/terms/)). Use your own domain, test in a compliant isolated environment, and follow Cloudflare's terms and account limits.
+
+## Advanced Usage
+
+### Launch Options
+
+- Pass `--port 3100` to pick a port, or `--port 0` to let the OS choose one.
+- Pass `--no-open` to start the local server without launching a browser.
+- Pass `--version` to print the installed version.
+- If the browser authorization page cannot open, run `npx --yes cf@1.0.0 auth login` and reconnect.
+
+### Headless Deployment from Source
+
+The command below assumes a source checkout with `npm ci` completed. The CLI checks `CF_API_TOKEN` or `CLOUDFLARE_API_TOKEN` from the job environment first, then falls back to local `cf` OAuth. Authorize cloud jobs separately and keep credentials out of shell history and Git.
+
+```sh
+node scripts/deploy-cli.mjs \
   --zone=example.com \
   --subdomain=cloudflare-edgetunnel \
   --optimize \
   --rule=balanced
 ```
 
-Flags use `--name=value` syntax:
-- `--zone`: Root domain (required)
-- `--subdomain`: Subdomain label (default: `cloudflare-edgetunnel`)
-- `--uuid`: Custom UUID (auto-reuses deployed UUID or generates a new one if omitted)
-- `--optimize`: Run IP optimization after deployment
-- `--rule`: Rule for `--optimize`: `latency` (default), `speed`, `balanced`, `google`, `gemini`, `twitter`
+Flags use `--name=value` syntax.
 
----
+- `--zone` sets the root domain (required).
+- `--subdomain` sets the subdomain label (defaults to `cloudflare-edgetunnel`).
+- `--uuid` sets a custom UUID (reuses the deployed UUID or generates a new one when omitted).
+- `--optimize` runs IP optimization after deployment.
+- `--rule` selects the optimization rule (`latency` default, `speed`, `balanced`, `google`, or `gemini`).
 
-## Upgrading from v1.0.0 to v2.0.0
+### Optional Self-Hosted Egress
 
-- **Subscription URL Compatibility**: Redeploying on the same subdomain automatically reuses your existing UUID, keeping your subscription URL unchanged.
-- **Node.js Version**: Upgrade Node.js to `22.23+`, `24.22+`, or `26.12+` for `cf 1.0.0`.
-- **Breaking Changes**:
-  - Removed the legacy web admin dashboard (`/<UUID>`), `wrangler`, BestCF online optimizer, Telegram notifications, and third-party subscription converters.
-  - Removed the `ChatGPT` group and `-GPT` tag due to Cloudflare Workers outbound TCP restrictions; merged Gemini into the **Google** group and renamed Twitter to **X**.
-- **Existing Deployments**: Use **"Use Existing Node"** in Step 3 to run v2.0.0 optimization against an active deployment without re-uploading Pages.
+To configure an optional self-hosted HTTPS egress, run `npm run egress` on your own host with a strong `EGRESS_TOKEN` of at least 32 characters (listens on `127.0.0.1:18791` by default, configurable via `EGRESS_PORT` behind your own HTTPS reverse proxy forwarding WebSocket), then set `EGRESS_URL` and `EGRESS_TOKEN` (Secret) in Pages production environment variables and redeploy.
 
----
+### Troubleshooting
 
-## Architecture
+- Pages error `8000119` means new publishes are blocked on that project while an earlier deployment may remain online. Use **Use Existing Node** in Step 3 to verify and optimize the live deployment, and contact Cloudflare with the project name, timestamp, and error code if publishing needs to be restored.
+- On `fetch failed` or `UND_ERR_CONNECT_TIMEOUT`, check connectivity to `api.cloudflare.com` and inspect the Pages dashboard before retrying.
 
-```text
-Browser (localhost:3000)
-    │  fetch /api/*
-    ▼
-Local Express Server ──► Cloudflare REST API (Zones / Pages / KV / DNS)
-                        │
-                        ├─► Local bundle (esbuild) → Content-hash asset upload → cf pages deployments create
-                        │                                                       └─► VLESS + Multi-group Subscriptions
-                        └─► Local Optimizer (Physical NIC → 320-IP 4D Probing → KV ADD.txt / ADD.services.json)
-```
+## Development, Contributing, and License
 
-Resources are named by subdomain label: `edt-pages-<label>` and `edt-kv-<label>`. Preserving both hostname and UUID preserves existing subscription links.
+Protocol handling lives in `runtime/tunnel.mjs` (VLESS over WebSocket with early data and UDP/53 DNS), subscription generation in `runtime/subscription.mjs`, and optimization in `lib/filter-rules.mjs` and `lib/balanced-metrics.mjs`. Run `npm test` for automated tests covering local `workerd`, VLESS, domain readiness, rate-limit recovery, and subscription exports.
 
----
-
-## Outbound Policy & Troubleshooting
-
-- **Cloudflare Outbound TCP**: Cloudflare Workers restricts outbound TCP to Cloudflare IP ranges, and Section 2.2.1 of the Self-Serve Agreement covers proxy usage. Review [Workers TCP Sockets](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/#considerations) and [Cloudflare Terms](https://www.cloudflare.com/terms/). Optional self-hosted HTTPS egress is available via `npm run egress` (`EGRESS_URL` + `EGRESS_TOKEN`).
-- **Pages Error `8000119`**: Indicates new publishes are blocked on that project while the previous deployment may remain online. Use **"Use Existing Node"** in Step 3 to verify and optimize the live deployment, and contact Cloudflare with the project name, timestamp, and code if you need publishing restored.
-- **Network Errors (`fetch failed`)**: Verify connectivity to `api.cloudflare.com` and check the Pages dashboard before retrying.
-
----
-
-## Development, Contributing & License
-
-- Core protocol: `runtime/tunnel.mjs` · Subscriptions: `runtime/subscription.mjs` · Optimizer: `lib/filter-rules.mjs` & `lib/balanced-metrics.mjs`.
-- Run `npm test` to execute all 54 automated tests in local `workerd`.
-- See [CONTRIBUTING.md](../CONTRIBUTING.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), [SECURITY.md](../SECURITY.md), [LICENSE](../LICENSE), and [NOTICE.md](../NOTICE.md).
+See [CONTRIBUTING.md](../CONTRIBUTING.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), [SECURITY.md](../SECURITY.md), [LICENSE](../LICENSE), and [NOTICE.md](../NOTICE.md).

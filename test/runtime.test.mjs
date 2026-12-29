@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Miniflare } from 'miniflare';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import WebSocket from 'ws';
 import { prepareRuntime } from '../lib/runtime-bundle.mjs';
 import { MD5MD5 } from '../lib/md5.mjs';
@@ -20,14 +20,14 @@ test(
     t.after(() => rm(tmp, { recursive: true, force: true }));
     await prepareRuntime(tmp);
     const uuid = randomUUID();
-    const mf = new Miniflare({
+    const mf = new Miniflare(convertV4MiniflareOptions({
       modules: true,
       modulesRoot: tmp,
       scriptPath: path.join(tmp, '_worker.js'),
       compatibilityDate: '2026-05-01',
       kvNamespaces: ['KV'],
       bindings: { UUID: uuid },
-    });
+    }));
     t.after(() => mf.dispose());
     const host = 'test.example';
     const base = 'https://' + host;

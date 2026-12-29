@@ -1,5 +1,3 @@
-import { X_SUFFIXES } from './egress-policy.mjs';
-
 // Owned routing profile based on the categories used by this project's operator.
 const SELECT = '节点选择';
 const AUTO = '自动选择';
@@ -11,7 +9,6 @@ const telegramNetworks = [
   '2001:67c:4e8::/48', '2001:b28:f23c::/48', '2a0a:f280::/32',
 ];
 const categories = [
-  { service: 'twitter', name: 'X', suffixes: X_SUFFIXES },
   {
     service: 'google',
     name: 'Google',
@@ -29,6 +26,7 @@ const categories = [
 ];
 
 export const clashGroupNames = [SELECT, AUTO, ...categories.map(({ name }) => name)];
+export const serviceGroups = Object.fromEntries(categories.map(({ service, name }) => [service, name]));
 const rules = categories.flatMap(({ name, domains = [], suffixes, networks = [] }) => [
   ...domains.map(domain => 'DOMAIN,' + domain + ',' + name),
   ...suffixes.map(suffix => 'DOMAIN-SUFFIX,' + suffix + ',' + name),
@@ -52,10 +50,8 @@ export function clashRouting(nodes, availability) {
   for (const { service, name, legacyAll } of categories) {
     let proxies;
     if (Array.isArray(availability?.[service])) {
-      const order = new Map(availability[service].map((ip, index) => [ip, index]));
-      const matching = nodes.filter(node => order.has(node.server));
-      if (service === 'twitter') matching.sort((a, b) => order.get(a.server) - order.get(b.server));
-      proxies = matching.map(node => node.name);
+      const eligible = new Set(availability[service]);
+      proxies = nodes.filter(node => eligible.has(node.server)).map(node => node.name);
       proxies.push(SELECT);
     } else {
       const members = legacyAll ? names : [];

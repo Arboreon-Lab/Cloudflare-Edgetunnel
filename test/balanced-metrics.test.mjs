@@ -9,7 +9,7 @@ test('stability counts longest consecutive failures per reachable service', () =
   const result = summarizeBalancedSamples({
     google: [fail, fail, pass, fail],
     openai: [fail, fail, fail, fail],
-    twitter: [pass, fail, pass, fail],
+    telegram: [pass, fail, pass, fail],
   });
   assert.equal(result.reachableServices, 2);
   assert.equal(result.totalServices, 3);
@@ -76,7 +76,7 @@ test('service ranking includes entry setup and uses the same device interface fo
   const candidates = [{ ip: '192.0.2.1', ms: 1 }, { ip: '192.0.2.2', ms: 2 }];
   const localAddress = '192.0.2.100';
   const rows = await rankByRule(candidates, {
-    rule: 'twitter', localAddress,
+    rule: 'google', localAddress,
     probeService: async (ip, options) => {
       assert.equal(options.localAddress, localAddress);
       return ip === candidates[0].ip
@@ -89,5 +89,5 @@ test('service ranking includes entry setup and uses the same device interface fo
     },
   });
   assert.equal(rows[0].ip, candidates[1].ip);
-  assert.equal(rows[0].services.twitter.ms, 135);
+  assert.equal(rows[0].services.google.ms, 135);
 });

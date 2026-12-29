@@ -727,6 +727,7 @@ h1:focus { outline: none; }
   transition: width var(--motion-base) var(--ease-standard);
 }
 .opt-stage { font-size: var(--text-sm); color: var(--meta); }
+.opt-stage span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* S4：IP 结果表（毫秒填充条编码） */
 .ip-list { border-top: 1px solid var(--border); max-height: min(55vh, 540px); overflow-y: auto; }
@@ -991,6 +992,7 @@ details[open] > summary::after, .disclosure[aria-expanded="true"]::after {
 #ruleCard .actions { margin-top: 18px; }
 #screen3 .actions, #screen4 .actions { gap: 8px; }
 #screen4 .opt-stage, #reusedNodeNote, #reuseNodeStatus, #deployErrorText { overflow-wrap: anywhere; }
+#reusedNodeNote { text-wrap: balance; }
 #screen1 .actions { align-items: center; margin-top: 20px; }
 #screen1 .field { margin-bottom: 0; }
 #screen1 .field-line > *, #ruleCard .field-line > * { min-height: 0; }
@@ -1033,7 +1035,8 @@ details[open] > :not(summary), #permissions, #ruleDetails, .summary-list, .conso
   .suffix-group input { padding-inline: 10px; }
   .suffix-group .suffix { padding-inline: 10px; font-size: 13px; }
   .rule-option { min-height: 44px; }
-  #serviceFilter { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #serviceFilter { display: grid; grid-template-columns: minmax(48px, .55fr) repeat(2, minmax(0, 1fr)); }
+  #serviceFilter button:first-child { grid-row: span 2; }
   #serviceFilter button { padding: 9px 1px; }
   .step-rail { gap: 5px; }
   .step-link { min-width: 3px; }
@@ -1061,10 +1064,27 @@ details[open] > :not(summary), #permissions, #ruleDetails, .summary-list, .conso
   #serviceFilter button { font-size: 12px; }
   #optProgressCard .panel-head { flex-direction: column; align-items: flex-start; }
   #screen3 .actions { display: grid; grid-template-columns: 1fr 1fr; }
+  #reuseExisting.btn-primary { grid-column: 1 / -1; }
   #back3 { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
   .step-item .num { height: 24px; width: 24px; }
   .step-rail { gap: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Connection and optional credentials */
+header.shell, .connected-account { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#manualAuth { margin-top: var(--space-5); }
+#authHint { margin-top: 12px; }
+.connected-account { color: var(--muted); font-size: var(--text-sm); margin: -8px 0 18px; }
+#accountLabel, #temporaryScope { overflow-wrap: anywhere; }
+#temporaryToggle, #disconnect { white-space: nowrap; padding: 0; }
+#temporaryDialog { margin: auto; width: min(398px, 92vw); border: 1px solid var(--border); border-radius: 14px; color: var(--fg); background: var(--surface); padding: 24px; }
+#temporaryDialog p { margin-top: 12px; font-size: var(--text-sm); color: var(--muted); }
+#temporaryDialog::backdrop { background: rgb(0 0 0 / 24%); }
+@media (max-width: 410px) {
+  #screen1 .connect-actions { align-items: flex-start; flex-direction: column; }
+  #connectBtn { width: 100%; }
+  #manualToggle { align-self: center; }
 }

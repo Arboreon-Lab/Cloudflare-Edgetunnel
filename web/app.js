@@ -1,20 +1,13 @@
 /* ═══════════ Edgetunnel · Cloudflare - 前端逻辑 ═══════════
  * 5 步配置向导：认证 → 配置 → 部署 → 优选 IP → 完成。
  * 原生 ES，无框架；与 server.mjs 的 /api/* + SSE 契约对齐。
- *
- * mock 适配层：文件预览或显式 ?demo 时使用
- * 本地模拟，同一代码路径。mock 演示口令：
- *   token 以 bad 开头      → 无效令牌（S1 失败分支）
- *   token 以 lim 开头      → 缺 KV + Pages 两项权限（S1 阻断分支）
- *   子域名以 fail 开头     → 部署在「自定义域」阶段失败，首次必败、重试成功（S3 失败分支）
- *   其余                   → 全流程成功
  */
 
 const $ = (id) => document.getElementById(id);
 
 const STATE = {
   step: 1,
-  token: '',
+  session: '',
   zones: [],
   accountId: '',
   zoneId: '',
@@ -29,7 +22,7 @@ const STEPS = ['认证', '配置', '部署', '优选 IP', '完成'];
 
 /* 与 lib/deploy.mjs 对齐的 10 个部署阶段 */
 const STAGES = [
-  ['verify', '验证 Token'],
+  ['verify', '核对授权'],
   ['kv', 'KV 命名空间'],
   ['pages-project', 'Pages 项目'],
   ['fetch-worker', '构建本地节点'],
@@ -37,18 +30,23 @@ const STAGES = [
   ['pages-deploy', '上传节点'],
   ['domain', '自定义域'],
   ['cname', 'CNAME 记录'],
+  ['ready', '域名与订阅'],
   ['done', '完成'],
 ];
 
 /* ---------- 工具 ---------- */
 
 let toastTimer = null;
+function dismissToast() {
+  clearTimeout(toastTimer);
+  $('toast').classList.remove('show');
+}
 function toast(msg) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 1600); // 契约 §1.2 #10：1.6 秒
+  toastTimer = setTimeout(dismissToast, 1600);
 }
 
 for (const button of document.querySelectorAll('.disclosure')) {
@@ -76,37 +74,30 @@ async function copy(text, button) {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* ---------- API ---------- */
+const storageKey = 'edt-state';
 
-/* ---------- API 层 ---------- */
-const demoMode = location.protocol === 'file:' || new URLSearchParams(location.search).has('demo');
-const storageKey = demoMode ? 'edt-demo-state' : 'edt-state';
-if (demoMode) {
-  $('tokenInput').value = 'demo-edgetunnel-sample-token';
-  $('tokenInput').placeholder = '演示模式 · 填写示例 Token';
-  $('tokenLink').textContent = '退出演示';
-  $('tokenLink').href = location.pathname;
-  $('tokenLink').removeAttribute('target');
-  document.querySelector('.wm-zh').textContent = '演示模式';
+function apiHeaders() {
+  return { 'Content-Type': 'application/json', 'X-Edgetunnel-Session': STATE.session };
 }
 
-async function apiPost(url, body, mockFn) {
-  if (demoMode) return mockFn(body);
+async function apiPost(url, body, signal) {
   try {
     const response = await fetch(url, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+      method: 'POST', headers: apiHeaders(), body: JSON.stringify(body || {}), signal,
     });
+    if (response.status === 401) expired();
     return await response.json();
   } catch {
     return { success: false, uncertain: true, error: '本地向导服务未响应，请检查服务后重试' };
   }
 }
 
-async function apiStream(url, body, onEvent, mockGen, signal) {
-  if (demoMode) return runMockStream(mockGen, onEvent, signal);
+async function apiStream(url, body, onEvent, signal) {
   const res = await fetch(url, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+    method: 'POST', headers: apiHeaders(), body: JSON.stringify(body), signal,
   });
+  if (res.status === 401) { expired(); throw Error('会话已过期，请重新连接。'); }
   if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream') || !res.body) {
     throw new Error('本地服务未返回进度，请检查服务后重试');
   }
@@ -132,291 +123,18 @@ async function apiStream(url, body, onEvent, mockGen, signal) {
   if (!terminal) throw new Error('连接已中断，未收到完成结果，请检查状态后重试');
 }
 
-async function runMockStream(mockGen, onEvent, signal) {
-  for await (const e of mockGen()) {
-    if (signal?.aborted) break;
-    onEvent(e);
-  }
-}
-
-/* ---------- mock 实现（仅预览用） ---------- */
-
-const ALL_PERMS = [
-  'Zone · Zone · Read',
-  'Zone · DNS · Edit',
-  'Account · Workers Scripts · Edit',
-  'Account · Workers KV Storage · Edit',
-  'Account · Cloudflare Pages · Edit',
-];
-
-async function mockVerify({ token }) {
-  await sleep(900);
-  if (/^bad/i.test(token)) return { success: false, error: 'Token 不可用或已过期，请检查后重试。' };
-  const perms = {};
-  const missing = [];
-  for (const p of ALL_PERMS) {
-    const lack = /^lim/i.test(token) && (p.includes('Pages') || p.includes('KV'));
-    perms[p] = !lack;
-    if (lack) missing.push(p);
-  }
-  return {
-    success: true,
-    accountId: 'demo-account-01a2b3',
-    zones: [
-      { id: 'zone-demo-1', name: 'example.com', status: 'active' },
-      { id: 'zone-demo-2', name: 'example.org', status: 'active' },
-    ],
-    perms,
-    missing,
-  };
-}
-
-async function mockUuid() {
-  await sleep(250);
-  const uuid = (crypto.randomUUID && crypto.randomUUID()) ||
-    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
-      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-    });
-  return { success: true, uuid };
-}
-
-async function mockDeployedUuid() {
-  await sleep(150);
-  return { success: true, uuid: null }; // mock 无已部署项目，回退到生成新 UUID
-}
-
-/** 简单非加密哈希 → 32 hex，仅为 mock 订阅链接形似（真实环境由服务端 MD5MD5 计算）。 */
-function mockHex32(str) {
-  let out = '';
-  for (let round = 0; round < 2; round++) {
-    let h1 = 0x811c9dc5 ^ round, h2 = 0x01000193 ^ (round * 7);
-    for (let i = 0; i < str.length; i++) {
-      h1 = Math.imul(h1 ^ str.charCodeAt(i), 0x01000193) >>> 0;
-      h2 = (Math.imul(h2, 31) + str.charCodeAt(i) + round) >>> 0;
-    }
-    out += h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
-  }
-  return out.slice(0, 32);
-}
-
-async function mockSubscription({ host, uuid }) {
-  await sleep(300);
-  const token = mockHex32(host + uuid);
-  return {
-    success: true,
-    token,
-    subscription: `https://${host}/sub?token=${token}`,
-  };
-}
-
-let mockDeployFailedOnce = false;
-async function* mockDeployEvents(body) {
-  const hostname = `${body.subdomain}.${body.zoneName}`;
-  const accountId = STATE.accountId || 'demo-account-01a2b3';
-  const willFail = /^fail/i.test(body.subdomain) && !mockDeployFailedOnce;
-  const detail = {
-    'fetch-worker': '184 KiB',
-    'pages-deploy': `https://${hostname}`,
-  };
-  for (const [step, label] of STAGES) {
-    if (step === 'done') continue;
-    yield { step, status: 'start', message: label };
-    await sleep(320 + Math.random() * 360);
-    if (willFail && step === 'domain') {
-      yield {
-        step: 'error', status: 'error',
-        message: `${hostname} 已绑定到其他 Pages 项目（可能是一次手动部署留下的 edt-royo-pages）。请更换子域名，或到 Dashboard 删除旧绑定后重试。`,
-      };
-      return;
-    }
-    yield { step, status: 'ok', message: label + ' 完成', detail: detail[step] };
-  }
-  yield { step: 'done', status: 'ok', message: '部署完成' };
-  await sleep(200);
-  yield {
-    step: 'result', status: 'ok', message: '部署完成',
-    result: {
-      accountId,
-      projectName: `edt-pages-${body.subdomain}`,
-      kvId: 'demo-kv-namespace-id',
-      hostname,
-      pagesUrl: `https://${hostname}`,
-    },
-  };
-}
-
-/* 筛选规则（与 lib/filter-rules.mjs 对齐，分类命名沿用「魔戒」：Google / X）。
- * 有后端时以 /api/rules 返回为准，这里仅作 mock 兜底 */
-const FALLBACK_RULES = {
-  latency: { label: '延迟优先（默认）', hint: '只测到 Cloudflare 边缘的 TLS 握手延迟，按延迟从低到高。最快，约 20 秒。', stages: ['latency'] },
-  speed: { label: '速率优先', hint: '取延迟最低的一批 IP，逐个经节点实测下载速率，按速率从高到低。约 1～2 分钟。', stages: ['latency', 'speed'] },
-  google: { label: 'Google', hint: '经节点连续验证 Google，至少 5 个 IP 通过四轮后写入。Gemini 入口可达的节点优先。', stages: ['latency', 'eligibility', 'service'] },
-  gemini: { label: 'Gemini', hint: '经节点验证 Gemini 网页入口，至少 5 个 IP 通过四轮后写入，过滤地区限制页。', stages: ['latency', 'eligibility', 'service'] },
-  twitter: { label: 'X', hint: '从全部候选中筛选 X 首页连续四轮可达的 IP。至少 5 个达标才写入，按首页响应中位数排序。', stages: ['latency', 'retry', 'eligibility', 'service'] },
-  balanced: { label: '综合优先', hint: '按可达性、稳定性、下载速率和延迟排序。Google、X、Telegram、GitHub 和流媒体各需至少 5 个节点通过四轮探测，并完成下载测速。', stages: ['latency', 'retry', 'eligibility', 'region', 'service', 'speed', 'exit'] },
-};
-let RULES = FALLBACK_RULES;
+let RULES = {};
 const STAGE_LABELS = { latency: 'TLS 握手延迟', retry: '复查入口', eligibility: '逐类核对可达性', region: '识别入口地区', service: '服务可用性', speed: '下载速率', exit: '出口检测' };
-/** 服务在界面上的名字；tag = 节点名里的解锁标签（与魔戒一致：Gemini，X 不打标签） */
+/** 服务在界面上的名字；tag = 节点名里的解锁标签（与魔戒一致：Gemini） */
 const SERVICE_LABELS = {
-  google: 'Google', gemini: 'Gemini', twitter: 'X',
+  google: 'Google', gemini: 'Gemini',
   telegram: 'Telegram 网页入口', github: 'GitHub', streaming: '流媒体（Netflix 入口）',
 };
-const BALANCED_SERVICES = ['google', 'twitter', 'telegram', 'github', 'streaming'];
+const BALANCED_SERVICES = ['google', 'telegram', 'github', 'streaming'];
 /** 规则摘要里「通过」的说法 */
-const PASSED_LABEL = { speed: '速率可用', gemini: 'Gemini 入口可达', twitter: 'X 可达' };
-/** mock 各阶段的候选数量（与 lib/filter-rules.mjs 的池大小一致） */
-const MOCK_STAGE_TOTAL = { latency: 320, service: 80, speed: 36 };
-const MOCK_REGIONS = ['美国LA', '香港', '日本', '新加坡', '台湾', '美国SJC', '韩国'];
+const PASSED_LABEL = { speed: '速率可用', gemini: 'Gemini 入口可达' };
 
-/** 生成 320 个按延迟升序的假候选（mock 用） */
-function mockCandidates() {
-  const pools = ['104.16', '104.21', '104.24', '172.64', '172.67', '162.159', '188.114', '198.41', '141.101', '190.93'];
-  const out = [];
-  let ms = 62;
-  for (let i = 0; i < 320; i++) {
-    const p = pools[i % pools.length];
-    out.push({ ip: `${p}.${(i * 37) % 255}.${(i * 91) % 254 + 1}`, ms: Math.round(ms) });
-    ms += 2 + Math.random() * 9 * (1 + i / 40);
-  }
-  return out;
-}
-
-async function* mockOptimizeEvents() {
-  const rule = RULES[STATE.rule] ? STATE.rule : 'latency';
-  const stages = RULES[rule].stages;
-  const pool = mockCandidates();
-  const probeMs = () => Math.round(180 + Math.random() * 520);
-  const reachable = 287;
-  const usable = pool.slice(0, reachable);
-
-  for (let index = 0; index < stages.length; index++) {
-    const stage = stages[index];
-    const poolSize = rule === 'twitter' ? usable.length : rule === 'balanced' ? 48 : MOCK_STAGE_TOTAL[stage] || 40;
-    const total = stage === 'latency' ? pool.length : Math.min(poolSize, usable.length);
-    const label = (rule === 'balanced' && { service: '服务可达性与稳定性', speed: '下载速率与负载响应' }[stage]) || STAGE_LABELS[stage];
-    yield { type: 'stage', stage, label, index: index + 1, total: stages.length, count: total };
-    const batch = stage === 'latency' ? pool : usable.slice(0, total);
-    for (let done = 20; done <= total; done += 20) {
-      await sleep(stage === 'latency' ? 110 : 260);
-      yield { type: 'progress', stage, done: Math.min(done, total), total };
-    }
-    if (stage === 'latency') {
-      await sleep(300);
-      yield { type: 'tested', reachable };
-    } else if (stage === 'exit') {
-      yield demoExits(batch.filter(row => row.mbps));
-    } else if (stage === 'region' || stage === 'eligibility' || stage === 'retry') {
-      continue;
-    } else if (stage === 'service') {
-      const keys = rule === 'balanced' ? BALANCED_SERVICES : [rule];
-      for (const e of batch) {
-        e.services = e.services || {};
-        for (const key of keys) {
-          const ok = Math.random() < 0.68;
-          // tag：Gemini 解锁标签（谷歌服务里约一半地区可用 Gemini）
-          const tag = ok && (key === 'gemini' || (key === 'google' && Math.random() < 0.5));
-          e.services[key] = { ok, ms: ok ? probeMs() : null, tag };
-        }
-      }
-      // 单项服务规则是硬筛选：保证前 40 名都可用（排序时不可用的排在后面）
-      if (rule !== 'balanced') {
-        batch.forEach((e, i) => { if (i < 40 && !e.services[rule].ok) e.services[rule] = { ok: true, ms: probeMs() + 400, tag: rule !== 'twitter' }; });
-      }
-      if (rule === 'balanced') {
-        for (const e of batch) {
-          const reachable = keys.filter((key) => e.services[key].ok);
-          const service = reachable[0] ?? null;
-          const responseMs = service ? e.services[service].ms : null;
-          e.stability = {
-            reachableServices: reachable.length,
-            totalServices: keys.length,
-            successful: reachable.length * 4,
-            attempted: reachable.length * 4,
-            longestFailureStreak: 0,
-            responseMs,
-            load: { status: 'measured', service, ms: responseMs === null ? null : responseMs + 80, baselineMs: responseMs },
-          };
-        }
-      } else {
-        const passedList = batch.filter((e) => e.services[rule].ok);
-        yield {
-          type: 'filter', rule, tested: batch.length, passed: passedList.length,
-          tagged: passedList.filter((e) => e.services[rule].tag).length,
-        };
-      }
-    } else {
-      const measured = rule === 'balanced' ? batch.filter((e) => e.stability?.reachableServices) : batch;
-      for (const e of measured) e.mbps = Math.round((20 + Math.random() * 380) * 100) / 100;
-      const coverage = rule === 'balanced'
-        ? Object.fromEntries(BALANCED_SERVICES.map(key => [key, measured.filter(e => e.services[key].ok).length]))
-        : null;
-      yield { type: 'filter', rule, tested: batch.length, passed: measured.length, ...(coverage ? { coverage } : {}) };
-    }
-  }
-
-  const top = mockTop(usable, rule);
-  await sleep(400);
-  yield { type: 'add-written', count: top.length };
-  await sleep(300);
-  yield { type: 'config-updated' };
-  await sleep(200);
-  yield { type: 'result', rule, top };
-}
-
-/** 「魔戒」式节点名（与 lib/filter-rules.mjs nodeName 一致）：地区-优化[序号][-Gemini] */
-function mockNodeName(region, seq, services = {}) {
-  const tags = [];
-  if (services.google?.tag || services.gemini?.tag) tags.push('Gemini');
-  return `${region}-优化${seq > 1 ? seq : ''}${tags.length ? '-' + tags.join('-') : ''}`;
-}
-
-/** 给排好序的前 30 名补地区与节点名（mock 用） */
-function mockNameTop(list, count = 30) {
-  const seq = new Map();
-  return list.slice(0, count).map((e, i) => {
-    const region = MOCK_REGIONS[Math.floor(Math.random() * MOCK_REGIONS.length)];
-    seq.set(region, (seq.get(region) || 0) + 1);
-    return { ...e, region, name: mockNodeName(region, seq.get(region), e.services), rank: i + 1 };
-  });
-}
-
-/** 按规则对 mock 候选排序，取前 30（与 lib/filter-rules.mjs 的排序一致） */
-function mockTop(usable, rule) {
-  if (rule === 'latency') return mockNameTop(usable.slice(0, 30));
-  if (rule === 'speed') {
-    return mockNameTop(usable.filter((e) => Number.isFinite(e.mbps) && e.mbps > 0).sort((a, b) => b.mbps - a.mbps));
-  }
-  if (rule === 'balanced') {
-    const measured = usable.filter((e) => Number.isFinite(e.mbps));
-    return mockNameTop(measured.sort((a, b) =>
-      b.stability.reachableServices - a.stability.reachableServices
-      || b.mbps - a.mbps
-      || a.stability.responseMs - b.stability.responseMs), measured.length);
-  }
-  if (rule === 'twitter') {
-    const hits = usable.filter(row => row.services.twitter.ok);
-    return mockNameTop(hits.sort((a, b) => a.services.twitter.ms - b.services.twitter.ms), hits.length);
-  }
-  // 谷歌服务：Gemini 可用地区排前面，再按响应时间
-  return mockNameTop(usable.slice(0, MOCK_STAGE_TOTAL.service)
-    .filter((e) => e.services[rule].ok)
-    .sort((a, b) => Number(!!b.services[rule].tag) - Number(!!a.services[rule].tag) || a.services[rule].ms - b.services[rule].ms || a.ms - b.ms)
-    .slice(0, 30));
-}
-
-async function mockStatus({ host }) {
-  await sleep(1100);
-  return {
-    success: true,
-    project: { name: 'edt-pages', subdomain: 'edt-pages.pages.dev' },
-    domains: [{ name: host, status: 'active' }],
-    nodeCount: STATE.deploy?.nodeCount ?? 27,
-  };
-}
-
-/* ---------- 步骤轨道（契约 §1.2 #9：仅可向后点击） ---------- */
+/* ---------- 步骤导航 ---------- */
 
 function renderRail() {
   const rail = $('stepRail');
@@ -476,10 +194,12 @@ function goStep(n) {
     hideAuthError();
     if (tokenInput.type === 'text') $('tokenToggle').click();
   }
+  if (n === 2) updateZone();
   if (n === 3) fillDeployContext();
   if (n === 4 && (previous !== 5 || !optRun.hasContext)) renderReusedNode();
   if (n === 5) prepareStep5();
   if (previous !== n) {
+    dismissToast();
     const title = $('screen' + n).querySelector('h1');
     title.tabIndex = -1;
     title.focus({ preventScroll: true });
@@ -489,14 +209,16 @@ function goStep(n) {
 }
 
 function saveState() {
-  const { token, ...safe } = STATE; // token 刻意排除，仅存内存
-  localStorage.setItem(storageKey, JSON.stringify(safe));
+  const { subdomain, rule, zoneId } = STATE;
+  localStorage.setItem(storageKey, JSON.stringify({ subdomain, rule, zoneId }));
 }
 function loadState() {
   try {
-    const s = JSON.parse(localStorage.getItem(storageKey) || '{}');
-    Object.assign(STATE, s);
-  } catch { /* 忽略坏状态 */ }
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    for (const key of ['subdomain', 'rule', 'zoneId']) {
+      if (typeof saved?.[key] === 'string') STATE[key] = saved[key];
+    }
+  } catch { /* Ignore obsolete preferences. */ }
 }
 
 /* ---------- S1 认证 ---------- */
@@ -506,7 +228,7 @@ const verifyBtn = $('verifyBtn');
 let verifying = false;
 
 function resetVerifyButton() {
-  verifyBtn.textContent = demoMode ? '开始演示' : '验证并继续';
+  verifyBtn.textContent = '验证并继续';
   verifyBtn.disabled = tokenInput.value.trim().length < 20;
 }
 
@@ -536,53 +258,72 @@ $('tokenToggle').addEventListener('click', () => {
   tokenInput.focus();
 });
 
-verifyBtn.addEventListener('click', verify);
+const connectBtn = $('connectBtn');
+let loginController;
+let connected = false;
+function resetConnect() {
+  connectBtn.textContent = connected ? '使用本机 Cloudflare 账号' : '连接 Cloudflare';
+}
+verifyBtn.addEventListener('click', () => verify());
+connectBtn.addEventListener('click', () => verify(true));
+$('cancelAuth').addEventListener('click', () => loginController?.abort());
+$('disconnect').addEventListener('click', async () => {
+  if (deploying || optimizing || verifying) return;
+  await disconnect();
+});
+async function disconnect() {
+  const result = await apiPost('/api/auth/disconnect');
+  if (result.warning) window.alert(result.warning);
+  location.reload();
+}
+function expired() {
+  STATE.session = '';
+  $('disconnect').classList.add('hidden');
+  if (!deploying) goStep(1);
+  toast('会话已过期，请重新连接');
+}
 
-async function verify() {
+
+async function verify(oauth = false) {
   const token = tokenInput.value.trim();
-  if (token.length < 20 || verifying) return;
-  tokenInput.readOnly = true;
-  if ($('permissionsToggle').getAttribute('aria-expanded') === 'true') $('permissionsToggle').click();
+  if ((!oauth && token.length < 20) || verifying) return;
   verifying = true;
   hideAuthError();
   $('permsPanel').classList.add('hidden');
-  verifyBtn.disabled = true;
-  verifyBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>验证中…';
-
-  const data = await apiPost('/api/verify-token', { token }, mockVerify);
-  verifying = false;
-  tokenInput.readOnly = false;
-
-  if (!data.success) {
-    showAuthError(data.error || '验证失败');
-    // Token 本身有效但缺权限/缺域名时，后端会带上权限探测结果，照常渲染清单方便对照
+  const ctrl = loginController = new AbortController();
+  tokenInput.readOnly = connectBtn.disabled = verifyBtn.disabled = $('manualToggle').disabled = true;
+  const button = oauth ? connectBtn : verifyBtn;
+  button.innerHTML = '<span class="spin" aria-hidden="true"></span>' + (oauth ? '连接中…' : '验证中…');
+  $('cancelAuth').classList.toggle('hidden', !oauth);
+  $('authHint').classList.toggle('hidden', !oauth);
+  $('authHint').textContent = connected ? '正在核对账号和可用域名…' : '如浏览器打开 Cloudflare，请在官方页面确认授权。';
+  const data = await apiPost(oauth ? '/api/auth/connect' : '/api/verify-token', oauth ? {} : { token }, ctrl.signal);
+  loginController = null;
+  verifying = tokenInput.readOnly = connectBtn.disabled = $('manualToggle').disabled = false;
+  $('cancelAuth').classList.add('hidden');
+  $('authHint').classList.add('hidden');
+  resetConnect();
+  resetVerifyButton();
+  if (ctrl.signal.aborted) return;
+  if (!data.success || !data.session || !data.zones?.length) {
+    showAuthError(data.error || '未找到可用域名，请检查授权范围。');
+    if (oauth) tokenInput.removeAttribute('aria-invalid');
     if (data.perms) renderPerms(data.perms, data.missing || []);
-    resetVerifyButton();
     return;
   }
-
-  if (data.missing?.length || !data.zones?.length) {
-    renderPerms(data.perms || {}, data.missing || []);
-    if (!data.missing?.length) showAuthError('未找到可用域名，请检查授权范围。');
-    verifyBtn.textContent = '重新验证';
-    verifyBtn.disabled = false;
-    return;
-  }
-  if (STATE.token !== token || !data.zones.some(zone => zone.id === STATE.zoneId)) {
-    STATE.deploy = null;
-    STATE.uuid = '';
-    delete uuidInput.dataset.touched;
-  }
-  STATE.token = token;
+  tokenInput.value = '';
+  STATE.deploy = null;
+  STATE.uuid = '';
+  delete uuidInput.dataset.touched;
+  if (data.warning) window.alert(data.warning);
+  STATE.session = data.session;
   STATE.zones = data.zones;
-  STATE.accountId = data.accountId || '';
-  verifyBtn.textContent = '验证通过';
-  verifying = true;
-  tokenInput.readOnly = true;
+  STATE.accountId = data.accountId;
+  if (oauth) connected = true;
+  resetConnect();
+  $('disconnect').classList.remove('hidden');
+  $('temporaryStatus').classList.add('hidden');
   setupStep2();
-  await sleep(400);
-  verifying = false;
-  tokenInput.readOnly = false;
   goStep(2);
 }
 
@@ -595,7 +336,7 @@ function renderPerms(perms, missing) {
   const passed = entries.filter(([, ok]) => ok === true).length;
   const unchecked = entries.filter(([, ok]) => ok === null).length;
   const summary = $('permsSummary');
-  summary.textContent = passed + ' / ' + entries.length + ' 已通过';
+  summary.textContent = passed + ' / ' + entries.length + ' 可读取';
   if (unchecked) summary.textContent += ' · ' + unchecked + ' 项未验证';
   summary.className = 'summary ' + (passed === entries.length ? 'ok' : 'err');
 
@@ -620,10 +361,10 @@ function renderPerms(perms, missing) {
 }
 
 function requireSession() {
-  if (STATE.token || demoMode) return true;
+  if (STATE.session) return true;
   goStep(1);
-  tokenInput.focus();
-  toast('请重新验证 Token');
+  connectBtn.focus();
+  toast('请重新连接 Cloudflare');
   return false;
 }
 
@@ -657,11 +398,12 @@ function setupStep2() {
   if (STATE.zones.length === 1) zoneInput.value = STATE.zones[0].id;
   if (STATE.zoneId && STATE.zones.some((z) => z.id === STATE.zoneId)) zoneInput.value = STATE.zoneId;
   updateZone();
-  subInput.value = STATE.subdomain || 'cloudflare-edgetunnel';
+  STATE.subdomain = (STATE.subdomain || 'cloudflare-edgetunnel').toLowerCase();
+  subInput.value = STATE.subdomain;
   if (STATE.uuid) {
     uuidInput.value = STATE.uuid;
     if (STATE.deploy) $('uuidState').textContent = '沿用已有';
-  } else if (STATE.token || demoMode) prefillUuid();
+  } else if (STATE.session) prefillUuid();
   updateHostPreview();
 }
 
@@ -671,12 +413,34 @@ function updateZone() {
   STATE.zoneId = z.id;
   STATE.zoneName = z.name;
   if (z.accountId) STATE.accountId = z.accountId;
+  $('accountLabel').textContent = [z.accountName, z.name].filter(Boolean).join(' · ');
+  $('temporaryToggle').classList.toggle('hidden', !z.canIssue || !!STATE.deploy);
   $('zoneSuffix').textContent = '.' + z.name; // 契约 #4：后缀实时显示
   updateHostPreview();
 }
 
+$('temporaryToggle').addEventListener('click', () => {
+  $('temporaryScope').textContent = $('accountLabel').textContent;
+  $('temporaryDialog').showModal();
+});
+$('temporaryDialog').addEventListener('cancel', e => { if ($('temporaryCancel').disabled) e.preventDefault(); });
+$('temporaryCancel').addEventListener('click', () => $('temporaryDialog').close());
+$('temporaryConfirm').addEventListener('click', async () => {
+  const button = $('temporaryConfirm');
+  button.disabled = $('temporaryCancel').disabled = true;
+  const data = await apiPost('/api/auth/temporary', { zoneId: STATE.zoneId, confirm: STATE.zoneName });
+  button.disabled = $('temporaryCancel').disabled = false;
+  $('temporaryDialog').close();
+  if (data.success) {
+    STATE.zones = data.zones;
+    setupStep2();
+  }
+  $('temporaryStatus').textContent = data.success ? '临时令牌已启用，断开时撤销，最长 2 小时。' : data.error;
+  $('temporaryStatus').classList.remove('hidden');
+});
+
 function updateHostPreview() {
-  const host = (subInput.value.trim() || 'cloudflare-edgetunnel') + (STATE.zoneName ? '.' + STATE.zoneName : '');
+  const host = STATE.subdomain + (STATE.zoneName ? '.' + STATE.zoneName : '');
   $('hostPreview').textContent = host;
 }
 
@@ -700,7 +464,7 @@ zoneInput.addEventListener('change', () => {
   queueIdentity();
 });
 subInput.addEventListener('input', () => {
-  STATE.subdomain = subInput.value.trim() || 'cloudflare-edgetunnel';
+  STATE.subdomain = (subInput.value.trim() || 'cloudflare-edgetunnel').toLowerCase();
   clearFieldError(subInput, 'subHint');
   updateHostPreview();
   queueIdentity();
@@ -720,12 +484,11 @@ function prefillUuid(generate = false) {
   clearTimeout(uuidTimer);
   uuidTimer = null;
   const version = ++uuidVersion;
-  const projectName = 'edt-pages-' + STATE.subdomain;
-  const context = { token: STATE.token, accountId: STATE.accountId, projectName };
+  const context = { zoneId: STATE.zoneId, subdomain: STATE.subdomain };
   $('genUuidBtn').disabled = true;
   $('uuidState').textContent = generate ? '生成中…' : '正在核对…';
   pendingIdentity = (async () => {
-    const existing = generate ? null : await apiPost('/api/deployed-uuid', context, mockDeployedUuid);
+    const existing = generate ? null : await apiPost('/api/deployed-uuid', context);
     if (version !== uuidVersion) return;
     if (existing && (!existing.success || existing.uncertain)) {
       STATE.uuid = uuidInput.value = '';
@@ -734,7 +497,7 @@ function prefillUuid(generate = false) {
       setFieldError(uuidInput, 'uuidHint', '无法核对原 UUID，请手动填写或重新生成。');
       return;
     }
-    const uuid = existing?.uuid || (await apiPost('/api/uuid', {}, mockUuid)).uuid;
+    const uuid = existing?.uuid || (await apiPost('/api/uuid', {})).uuid;
     if (version !== uuidVersion) return;
     if (!uuid) {
       STATE.uuid = uuidInput.value = '';
@@ -802,26 +565,31 @@ const deployBtn = $('deployBtn');
 const reuseBtn = $('reuseExisting');
 const reuseStatus = $('reuseNodeStatus');
 let checkingExisting = false;
+let recheckReady = false;
 const deployLog = $('deployLog');
 let deploying = false;
 let lastDeployUuid;
 
+function offerRecheck(active) {
+  recheckReady = active;
+  reuseBtn.textContent = active ? '重新检测' : '使用现有节点';
+  reuseBtn.classList.toggle('btn-primary', active);
+  reuseBtn.classList.toggle('btn-secondary', !active);
+  if (active) deployBtn.classList.add('hidden');
+}
+
 function fillDeployContext() {
+  offerRecheck(false);
   const current = STATE.deploy?.hostname === STATE.subdomain + '.' + STATE.zoneName &&
     lastDeployUuid === STATE.uuid;
-  if (!current) {
-    STATE.deploy = null;
+  if (!current || STATE.deploy.reused) {
+    if (!current) STATE.deploy = null;
     for (const id of ['stagePanel', 'consolePanel', 'deployError', 'toOptimize', 'reuseNodeStatus']) $(id).classList.add('hidden');
     deployBtn.classList.remove('hidden');
     deployBtn.textContent = '部署到 Pages';
     deployBtn.disabled = false;
     $('consoleWrap').classList.add('hidden');
     $('consoleToggle').setAttribute('aria-expanded', 'false');
-  } else if (STATE.deploy.reused) {
-    $('stagePanel').classList.add('hidden');
-    $('consolePanel').classList.add('hidden');
-    $('deployError').classList.add('hidden');
-    deployBtn.textContent = '部署到 Pages';
   }
   $('ctxHost').textContent = STATE.subdomain + '.' + STATE.zoneName;
   $('ctxUuid').textContent = '…' + STATE.uuid.slice(-4);
@@ -859,7 +627,7 @@ function setStage(step, status, msg) {
   } else {
     ico.innerHTML = '<span class="st-dot"></span>';
   }
-  if (msg) row.querySelector('.st-msg').textContent = msg;
+  row.querySelector('.st-msg').textContent = msg || '';
   updateStageProgress();
 }
 
@@ -874,7 +642,7 @@ function updateStageProgress() {
   });
   setProgress('stageBarFill', done / STAGES.length * 100);
   $('stageProgress').textContent = running
-    ? done + ' / ' + STAGES.length + ' · ' + running[1] + '中…'
+    ? done + ' / ' + STAGES.length + ' · ' + (running[0] === 'ready' ? '正在核对域名和订阅…' : running[1] + '中…')
     : done === STAGES.length ? STAGES.length + ' / ' + STAGES.length + ' · 全部完成'
     : done > 0 ? done + ' / ' + STAGES.length
     : '等待开始';
@@ -917,21 +685,7 @@ function renderReusedNode() {
   $('viewExistingSubscription').classList.toggle('hidden', !node);
   if (node) $('reusedNodeNote').textContent =
     `${node.hostname} · 已接入 ${node.nodeCount} 个节点`;
-}
-
-async function mockExistingNode({ accountId, subdomain, demoZone }) {
-  if (subdomain !== 'cloudflare-edgetunnel' && !/^reuse/i.test(subdomain)) {
-    return { success: false, error: '演示时使用默认子域名或以 reuse 开头的子域名。' };
-  }
-  const hostname = subdomain + '.' + demoZone;
-  return {
-    success: true,
-    uuid: '8e56a1de-dc38-4f7a-add1-858c4f11a307',
-    result: {
-      accountId, projectName: 'edt-pages-' + subdomain, hostname,
-      kvId: 'demo-existing-kv', nodeCount: 12, reused: true,
-    },
-  };
+  if (STATE.deploy?.pendingSync) showSyncRetry();
 }
 
 reuseBtn.addEventListener('click', async () => {
@@ -943,17 +697,23 @@ reuseBtn.addEventListener('click', async () => {
   deployBtn.disabled = true;
   reuseBtn.disabled = true;
   reuseStatus.textContent = '正在核对线上部署和订阅…';
+  const currentSession = STATE.session;
   const context = {
-    token: STATE.token, zoneId: STATE.zoneId, subdomain: STATE.subdomain,
+    zoneId: STATE.zoneId, subdomain: STATE.subdomain,
+    ...(recheckReady && { expectedUuid: STATE.uuid }),
   };
+  if (recheckReady) {
+    $('deployError').classList.add('hidden');
+    setStage('ready', 'running', '重新检测中…');
+  }
   try {
-    const data = await apiPost('/api/existing-node', context, () => mockExistingNode({
-      accountId: STATE.accountId, subdomain: context.subdomain, demoZone: STATE.zoneName,
-    }));
-    if (STATE.step !== 3 || STATE.token !== context.token ||
-        STATE.zoneId !== context.zoneId || STATE.subdomain !== context.subdomain) return;
+    const data = await apiPost('/api/existing-node', context);
+    if (STATE.step !== 3 || STATE.session !== currentSession ||
+        STATE.zoneId !== context.zoneId || STATE.subdomain !== context.subdomain ||
+        context.expectedUuid !== (recheckReady ? STATE.uuid : undefined)) return;
     if (!data.success) {
       reuseStatus.textContent = data.error || '暂时无法接入现有节点。';
+      if (recheckReady) setStage('ready', 'error');
       return;
     }
     STATE.deploy = data.result;
@@ -973,7 +733,7 @@ reuseBtn.addEventListener('click', async () => {
 });
 
 deployBtn.addEventListener('click', async () => {
-  if (deploying || checkingExisting) return;
+  if (deploying || checkingExisting || recheckReady) return;
   if (!requireSession()) return;
   deploying = true;
   renderRail();
@@ -995,7 +755,7 @@ deployBtn.addEventListener('click', async () => {
   try {
     await apiStream(
       '/api/deploy',
-      { token: STATE.token, zoneId: STATE.zoneId, zoneName: STATE.zoneName, subdomain: STATE.subdomain, uuid: STATE.uuid },
+      { zoneId: STATE.zoneId, zoneName: STATE.zoneName, subdomain: STATE.subdomain, uuid: STATE.uuid },
       (e) => {
         if (e.step === 'result') {
           STATE.deploy = e.result;
@@ -1007,12 +767,11 @@ deployBtn.addEventListener('click', async () => {
           failedMsg = e.userMessage || e.message;
         } else {
           lastStep = e.step;
-          if (e.status === 'start') setStage(e.step, 'running');
-          else if (e.status === 'ok') setStage(e.step, 'done', e.detail || '');
+          if (e.status === 'start') setStage(e.step, 'running', e.step === 'ready' ? e.message : '');
+          else if (e.status === 'ok') setStage(e.step, 'done', e.detail || (e.step === 'ready' ? e.message : ''));
           appendLog(e.step, e.status, e.message, e.detail);
         }
-      },
-      () => mockDeployEvents({ subdomain: STATE.subdomain, zoneName: STATE.zoneName })
+      }
     );
   } catch (e) {
     failedMsg = failedMsg || e.message;
@@ -1023,7 +782,6 @@ deployBtn.addEventListener('click', async () => {
   reuseBtn.disabled = false;
 
   if (STATE.deploy) {
-    mockDeployFailedOnce = false;
     deployBtn.classList.add('hidden');
     deployBtn.disabled = false;
     $('toOptimize').classList.remove('hidden'); // 契约 #6：成功显示 Next
@@ -1031,7 +789,10 @@ deployBtn.addEventListener('click', async () => {
   } else {
     // 契约 #6：失败显示重试；plan §3：错误内联持久化
     if (lastStep) setStage(lastStep, 'error');
-    $('deployErrorText').textContent = failedMsg || '部署中断，请重试。';
+    // Publishing already finished. Re-read the domain and subscription without writing again.
+    const published = lastStep === 'ready' || lastStep === 'done';
+    if (published) offerRecheck(true);
+    $('deployErrorText').textContent = failedMsg || (published ? '请重新检测域名和订阅。' : '部署中断，请重试。');
     $('deployError').classList.remove('hidden');
     deployBtn.disabled = false;
     deployBtn.textContent = '重试部署';
@@ -1050,22 +811,29 @@ const ruleTrigger = $('ruleSelect');
 const ruleOptions = $('ruleOptions');
 const ruleGroups = [
   ['性能排序', ['latency', 'speed', 'balanced']],
-  ['服务筛选', ['google', 'twitter']],
+  ['服务筛选', ['google']],
 ];
 let optimizing = false;
 
-/** 筛选规则下拉框：选项以后端 /api/rules 为准，无后端时用内置兜底 */
 async function loadRules() {
+  ruleTrigger.disabled = optimizeBtn.disabled = $('ruleExplain').disabled = true;
+  $('ruleValue').textContent = '加载中…';
   try {
-    const res = await fetch('/api/rules', { cache: 'no-store' });
+    const res = await fetch('/api/rules', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
     const data = await res.json();
-    if (!data || !data.success || !Array.isArray(data.rules) || !data.rules.length) return;
-    RULES = {};
-    for (const r of data.rules) RULES[r.key] = r;
+    if (!res.ok || !data.success || !Array.isArray(data.rules)) throw Error();
+    const rules = Object.fromEntries(data.rules.map(r => [r.key, r]));
+    if (!rules.latency || !data.rules.every(r => r.label && Array.isArray(r.stages))) throw Error();
+    RULES = rules;
+    renderRuleSelect();
+    $('ruleExplain').disabled = false;
+    optimizeBtn.disabled = optimizing;
   } catch {
-    return; // 无后端 / 网络失败：沿用内置规则
+    $('ruleValue').textContent = '重新加载筛选规则';
+    $('ruleHelp').textContent = '未能读取规则，请检查本地服务后重试。';
+  } finally {
+    ruleTrigger.disabled = optimizing;
   }
-  renderRuleSelect();
 }
 
 function ruleOptionButtons() {
@@ -1104,20 +872,19 @@ function renderRuleSelect() {
   }
 
   if (STATE.rule === 'gemini') STATE.rule = 'google';
-  if (STATE.rule === 'openai') STATE.rule = 'balanced';
+  if (STATE.rule === 'openai' || STATE.rule === 'twitter') STATE.rule = 'balanced';
   if (!Object.hasOwn(RULES, STATE.rule)) STATE.rule = 'latency';
   updateRuleSelection();
 }
 
 function updateRuleSelection() {
-  const rule = RULES[STATE.rule] || FALLBACK_RULES.latency;
+  const rule = RULES[STATE.rule];
   $('ruleValue').textContent = rule.label;
   const hints = {
     latency: '按入口延迟从低到高，最多保留 30 个。',
     speed: '按实测下载速率排序，最多保留 30 个。',
     balanced: '每类服务至少有 5 个节点达标，才更新订阅。',
     google: '连续四轮可达，优先选择支持 Gemini 的节点。',
-    twitter: '连续四轮打开 X 首页，按响应时间排序。',
   };
   $('ruleHelp').textContent = hints[STATE.rule] || rule.hint;
   $('ruleDetail').textContent = rule.hint;
@@ -1138,6 +905,7 @@ function positionRuleMenu() {
 
 function openRuleMenu() {
   if (ruleTrigger.disabled) return;
+  if (!RULES[STATE.rule]) return loadRules();
   const options = ruleOptionButtons();
   if (!options.length) return;
   positionRuleMenu();
@@ -1201,12 +969,29 @@ window.addEventListener('resize', () => {
 const optRun = { index: 1, stages: 1 };
 
 function showOptStage(e) {
+  clearTimeout(optRun.timer);
   optRun.index = e.index || 1;
   optRun.stages = e.total || 1;
-  $('optStage').textContent = `第 ${optRun.index}/${optRun.stages} 阶段 · ${e.label}${e.count ? '（' + e.count + ' 个 IP）' : ''}`;
+  const prefix = `第 ${optRun.index}/${optRun.stages} 阶段 · `;
+  const stage = $('optStage');
+  if (e.retryAfterSeconds > 0) {
+    stage.textContent = prefix + '测速限流';
+    const clock = document.createElement('span');
+    clock.setAttribute('aria-hidden', 'true');
+    stage.append(clock);
+    const until = Date.now() + e.retryAfterSeconds * 1000;
+    const tick = () => {
+      const seconds = Math.ceil((until - Date.now()) / 1000);
+      clock.textContent = seconds > 0 ? '，' + seconds + ' 秒后复测' : '，等待恢复';
+      if (seconds > 0) optRun.timer = setTimeout(tick, 1000);
+    };
+    tick();
+  } else {
+    stage.textContent = prefix + e.label + (e.count ? '（' + e.count + ' 个 IP）' : '');
+  }
   const probes = e.stage === 'exit' ? e.count * 3 : e.probes;
   optRun.unit = probes ? ' 次探测' : '';
-  updateOptProgress(0, probes || e.count || 1);
+  updateOptProgress(e.done || 0, probes || e.count || 1);
 }
 
 function setProgress(id, percent) {
@@ -1230,21 +1015,6 @@ function resetExitReport() {
   }
 }
 
-function demoExits(rows) {
-  const entries = rows.map(({ ip }, index) => ({
-    ip, colo: 'NRT', region: '日本', valid: 3, attempts: 3,
-    status: index % 2 ? 'consistent' : 'changed', distinct: index % 2 ? 1 : 2, asnChanged: false,
-    networks: [{ location: '新加坡', asn: 'AS64500', provider: '示例运营商', type: '数据中心' }],
-  }));
-  return { type: 'exits', entries };
-}
-
-async function* mockCurrentExits() {
-  const rows = mockCandidates().slice(0, 4);
-  yield demoExits(rows);
-  yield { type: 'result', count: rows.length };
-}
-
 function showExitReport({ entries, limited }, current) {
   $('exitCard').querySelector('.rule-note').classList.add('hidden');
   const title = $('exitSummary');
@@ -1253,7 +1023,7 @@ function showExitReport({ entries, limited }, current) {
   const counts = Object.keys(labels).map(key =>
     labels[key] + ' ' + entries.filter(row => row.status === key).length);
   const scope = current ? '当前订阅' : '本次候选';
-  title.textContent = (demoMode ? '演示 · ' : '') + scope + ' ' + entries.length + ' 个 · ' +
+  title.textContent = scope + ' ' + entries.length + ' 个 · ' +
     counts.join(' · ') + (limited ? '。IPQuery 限流，已停止采样。' : '');
   title.classList.remove('hidden');
   list.replaceChildren();
@@ -1294,9 +1064,10 @@ $('checkExits').addEventListener('click', () => runTest(true));
 $('cancelTest').addEventListener('click', () => optRun.controller?.abort());
 
 async function runTest(current) {
-  if (optimizing) return;
+  if (optimizing || (!current && !RULES[STATE.rule])) return;
   if (!STATE.deploy) { toast('请先完成部署'); return; }
   if (!requireSession()) return;
+  dismissToast();
   optimizing = true;
   $('toDone').disabled = true;
   $('cancelTest').classList.remove('hidden');
@@ -1306,8 +1077,8 @@ async function runTest(current) {
   $('checkExits').disabled = true;
   if (current) $('checkExits').innerHTML = '<span class="spin" aria-hidden="true"></span>检测中…';
   const controller = optRun.controller = new AbortController();
-  const rule = RULES[STATE.rule] ? STATE.rule : 'latency';
-  const ruleLabel = RULES[rule].label;
+  const rule = STATE.rule;
+  const ruleLabel = RULES[rule]?.label;
   const summary = {}; // 实测统计（tested/passed…），结果区摘要用
   $('quotaReport').classList.add('hidden');
   $('quotaReport').open = false;
@@ -1331,9 +1102,9 @@ async function runTest(current) {
   try {
     await apiStream(
       current ? '/api/check-exits' : '/api/optimize-ips',
-      current ? { token: STATE.token, zoneId: STATE.zoneId, subdomain: STATE.subdomain } : {
-        token: STATE.token, accountId: STATE.deploy.accountId, kvId: STATE.deploy.kvId,
-        host: STATE.deploy.hostname, uuid: STATE.uuid, rule,
+      current ? { zoneId: STATE.zoneId, subdomain: STATE.subdomain } : {
+        accountId: STATE.deploy.accountId, kvId: STATE.deploy.kvId,
+        host: STATE.deploy.hostname, uuid: STATE.uuid, rule, reused: !!STATE.deploy.reused,
       },
       (e) => {
         if (controller.signal.aborted) return;
@@ -1354,7 +1125,17 @@ async function runTest(current) {
           $('cancelTest').disabled = true;
           $('optStage').textContent = '已写入 ' + e.count + ' 个优选 IP';
         } else if (e.type === 'config-updated') {
-          $('optStage').textContent = '已启用优选 IP';
+          if (e.selection) {
+            STATE.deploy.selection = e.selection;
+            STATE.deploy.pendingSync = true;
+            saveState();
+          }
+          $('cancelTest').classList.add('hidden');
+          $('optProgressText').textContent = '同步中';
+          $('optStage').textContent = '正在核对线上订阅…';
+          optimizeBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>同步中…';
+        } else if (e.type === 'sync') {
+          $('optStage').textContent = e.message;
         } else if (e.type === 'result') {
           if (current) {
             setProgress('optBarFill', 100);
@@ -1364,21 +1145,17 @@ async function runTest(current) {
             return;
           }
           renderIPList(e.top, e.rule || rule, summary, $('ipNote').textContent);
-          setProgress('optBarFill', 100);
-          $('optProgressText').textContent = '完成';
-          $('optStage').textContent = '已更新 ' + e.top.length + ' 个节点';
-          STATE.deploy.nodeCount = e.top.length;
-          if (STATE.deploy.reused) $('reusedNodeNote').textContent = STATE.deploy.hostname + ' · ' + e.top.length + ' 个节点';
-          saveState();
-          $('toDone').classList.remove('hidden');
+          showSynced(e.top.length);
         } else if (e.type === 'error') {
           failMsg = e.message;
         }
       },
-      current ? mockCurrentExits : mockOptimizeEvents, controller.signal
+      controller.signal
     );
   } catch (e) {
     failMsg = failMsg || e.message;
+  } finally {
+    clearTimeout(optRun.timer);
   }
   optimizing = false;
   $('toDone').disabled = false;
@@ -1386,7 +1163,7 @@ async function runTest(current) {
   $('viewExistingSubscription').classList.toggle('hidden', !STATE.deploy?.reused || !$('toDone').classList.contains('hidden'));
   $('checkExits').disabled = false;
   $('checkExits').textContent = '只测当前订阅';
-  optimizeBtn.disabled = false;
+  optimizeBtn.disabled = !RULES[STATE.rule];
   $('viewExistingSubscription').disabled = false;
   ruleTrigger.disabled = false;
 
@@ -1394,7 +1171,12 @@ async function runTest(current) {
   if (controller.signal.aborted) {
     $('optProgressCard').classList.add('hidden');
     if (!current) optimizeBtn.textContent = '测速并更新';
+    if (STATE.step === 4 && STATE.deploy?.pendingSync) return showSyncRetry();
     if (STATE.step === 4) toast('已停止测速');
+    return;
+  }
+  if (!current && STATE.deploy?.pendingSync) {
+    showSyncRetry(failMsg);
     return;
   }
   if (failMsg) {
@@ -1407,6 +1189,9 @@ async function runTest(current) {
       $('quotaReason').textContent = failMsg;
       $('quotaReport').classList.remove('hidden');
       failMsg = missing.join('、') + '，已保留原订阅。';
+    } else {
+      $('optStage').textContent = '测速已停止';
+      if ($('optProgressText').textContent === '准备中…') $('optProgressText').textContent = '';
     }
     $('optErrorText').textContent = failMsg; // plan §3：错误内联持久化
     $('optError').classList.remove('hidden');
@@ -1545,7 +1330,47 @@ function renderIPList(top, rule, summary = {}, fallbackNote = '') {
 
 $('back4').addEventListener('click', () => goStep(3));
 $('viewExistingSubscription').addEventListener('click', () => goStep(5));
-$('toDone').addEventListener('click', () => goStep(5)); // 契约 #8：订阅 URL 在 prepareStep5 计算
+
+function showSynced(count) {
+  const node = STATE.deploy;
+  delete node.pendingSync;
+  node.nodeCount = count;
+  if (node.reused) $('reusedNodeNote').textContent = node.hostname + ' · ' + count + ' 个节点';
+  $('optStage').textContent = '已更新 ' + count + ' 个节点';
+  $('optProgressText').textContent = '完成';
+  setProgress('optBarFill', 100);
+  $('optError').classList.add('hidden');
+  $('toDone').textContent = '导入订阅';
+  $('toDone').classList.remove('hidden');
+  saveState();
+}
+
+function showSyncRetry(message) {
+  $('optProgressCard').classList.add('hidden');
+  $('viewExistingSubscription').classList.add('hidden');
+  $('optErrorText').textContent = message || '名单已写入，请重新检测订阅同步状态。';
+  $('optError').classList.remove('hidden');
+  $('toDone').textContent = '重新检测';
+  $('toDone').disabled = false;
+  $('toDone').classList.remove('hidden');
+  optimizeBtn.textContent = '重新测速';
+  optimizeBtn.classList.replace('btn-primary', 'btn-secondary');
+}
+
+$('toDone').addEventListener('click', async () => {
+  const node = STATE.deploy;
+  if (!node?.pendingSync) return goStep(5);
+  const selection = node.selection;
+  const button = $('toDone');
+  button.disabled = true;
+  button.textContent = '检测中…';
+  const data = await apiPost('/api/status', { host: node.hostname, uuid: STATE.uuid, selection });
+  button.disabled = optimizing;
+  if (STATE.deploy !== node || STATE.step !== 4 || node.selection !== selection || optimizing || !node.pendingSync) return;
+  if (data.nodeCount !== selection.count) return showSyncRetry(data.nodeError || data.error);
+  $('optProgressCard').classList.remove('hidden');
+  showSynced(data.nodeCount);
+});
 
 /* ---------- S5 完成 ---------- */
 
@@ -1563,11 +1388,7 @@ async function prepareStep5() {
   preparedSubscription = '';
   $('subUrl').textContent = '计算中…';
   setImportEnabled(false);
-  const data = await apiPost(
-    '/api/subscription',
-    { host: node.hostname, uuid },
-    mockSubscription
-  );
+  const data = await apiPost('/api/subscription', { host: node.hostname, uuid });
   if (STATE.deploy !== node || STATE.uuid !== uuid) return;
   if (data.success) {
     preparedSubscription = key;
@@ -1594,9 +1415,10 @@ function showImportFeedback(message) {
 async function requestImport(path, body) {
   const response = await fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: apiHeaders(),
     body: JSON.stringify(body),
   });
+  if (response.status === 401) expired();
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || '本地向导服务暂时无法完成导出。');
@@ -1644,9 +1466,9 @@ qrDialog.addEventListener('close', () => {
 $('downloadSubscription').addEventListener('click', () => runImport($('downloadSubscription'), async () => {
   if (!requireSession()) return;
   const host = STATE.deploy.hostname;
-  const yaml = demoMode
-    ? new Blob(['proxies:\n  - {"name":"演示节点","type":"http","server":"192.0.2.1","port":8080}\nrules:\n  - MATCH,演示节点\n'], { type: 'application/yaml' })
-    : await requestImport('/api/subscription/file', { token: STATE.token, zoneId: STATE.zoneId, subdomain: STATE.subdomain });
+  const yaml = await requestImport('/api/subscription/file', {
+    zoneId: STATE.zoneId, subdomain: STATE.subdomain, selection: STATE.deploy.selection,
+  });
   if (STATE.step !== 5 || STATE.deploy?.hostname !== host) return;
   const url = URL.createObjectURL(yaml);
   downloadImportFile(url, host + '.yaml');
@@ -1672,13 +1494,11 @@ $('statusBtn').addEventListener('click', async () => {
   const data = await apiPost(
     '/api/status',
     {
-      token: STATE.token,
       accountId: STATE.deploy.accountId,
       projectName: STATE.deploy.projectName || `edt-pages-${STATE.subdomain || 'cloudflare-edgetunnel'}`,
       host: STATE.deploy.hostname,
-      uuid: STATE.uuid,
-    },
-    mockStatus
+      uuid: STATE.uuid, selection: STATE.deploy.selection,
+    }
   );
   statusChecking = false;
   btn.disabled = false;
@@ -1698,10 +1518,10 @@ $('statusBtn').addEventListener('click', async () => {
     el.textContent = text;
     el.className = 'v' + (cls ? ' ' + cls : '');
   };
-  setV('stProject', data.project ? data.project.name : '未找到', data.project ? 'ok' : 'err');
+  setV('stProject', data.project ? data.project.name : data.projectUnknown ? '查询失败' : '未找到', data.project ? 'ok' : 'err');
   setV('stSubdomain', data.project && data.project.subdomain ? data.project.subdomain : '—');
   const domains = Array.isArray(data.domains) ? data.domains : [];
-  setV('stDomains', domains.length ? domains.map((d) => d.name).join('、') : '未绑定');
+  setV('stDomains', domains.length ? domains.map((d) => d.name).join('、') : data.domainsUnknown ? '查询失败' : '未绑定');
   if (typeof data.nodeCount === 'number') {
     setV('stNodes', data.nodeCount + ' 个', data.nodeCount > 0 ? 'ok' : 'err');
   } else {
@@ -1710,20 +1530,24 @@ $('statusBtn').addEventListener('click', async () => {
   $('statusRows').classList.remove('hidden');
 });
 
-$('restartBtn').addEventListener('click', () => {
-  localStorage.removeItem(storageKey); // 契约 #8：清空存储并刷新
-  location.reload();
+$('restartBtn').addEventListener('click', async () => {
+  localStorage.removeItem(storageKey);
+  await disconnect();
 });
 
 /* ---------- 初始化 ---------- */
 
-buildStageList();
-loadState();
-renderRuleSelect();
-loadRules();
-if (STATE.step > 1 && STATE.zones.length) {
-  setupStep2();
-  goStep(STATE.step);
+if (location.protocol === 'file:') {
+  tokenInput.disabled = connectBtn.disabled = true;
+  showAuthError('请在终端运行 npx --yes @arboreon-lab/edgetunnel@latest，浏览器将自动打开。');
 } else {
+  buildStageList();
+  loadState();
+  loadRules();
   goStep(1);
+  fetch('/api/auth/info').then(r => r.json()).then(data => {
+    if (verifying || STATE.session) return;
+    connected = data.connected;
+    resetConnect();
+  }).catch(() => {});
 }
